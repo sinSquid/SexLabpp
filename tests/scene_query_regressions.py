@@ -30,6 +30,18 @@ class SceneQueries(unittest.TestCase):
                     AsBaseAnimation=lambda v:v,GetByTypeImpl=lambda *args:args[-1]))
                 self.assertCountEqual(result, ['~Other', *['-'+key for key in excluded]])
 
+    def test_animation_tag_override_forwards_native_result(self):
+        for method, adding in (('AddTag', True), ('RemoveTag', False)):
+            for changed in (True, False):
+                requests = []
+                def update(*args):
+                    requests.append(args)
+                    return changed
+                result, _ = call('sslBaseAnimation', method, dict(Registry='scene', Tag='custom',
+                    SexLabRegistry=NS(TrySetSceneAnnotation=update)))
+                self.assertEqual(requests, [('scene', 'custom', adding)])
+                self.assertIs(result, changed)
+
     def test_empty_and_duplicate_tags(self):
         env = dict(Tags=Array(), PapyrusUtil=NS(PushString=lambda a,s:Array([*a,s]),
                                                 RemoveString=lambda a,s:Array(x for x in a if x!=s)))

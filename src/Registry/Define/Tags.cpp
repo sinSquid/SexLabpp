@@ -144,10 +144,7 @@ namespace Registry
 
     void TagData::RemoveAnnotation(const RE::BSFixedString& a_tag)
     {
-        const auto where = std::find(_annotations.begin(), _annotations.end(), a_tag);
-        if (where == _annotations.end())
-            return;
-        _annotations.erase(where);
+        std::erase(_annotations, a_tag);
     }
 
     bool TagData::HasTag(Tag a_tag) const

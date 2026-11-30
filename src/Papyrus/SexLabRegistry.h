@@ -106,6 +106,7 @@ namespace Papyrus::SexLabRegistry
     int32_t GetStripData(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n);
     std::vector<int32_t> GetStripDataA(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage);
 
+    bool TrySetSceneAnnotation(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_tag, bool a_add);
     bool HasSceneAnnotation(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_tag);
     void RemoveSceneAnnotation(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_tag);
     void AddSceneAnnotation(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_tag);
@@ -209,6 +210,7 @@ namespace Papyrus::SexLabRegistry
         REGISTERFUNC(GetStripData, "SexLabRegistry", true);
         REGISTERFUNC(GetStripDataA, "SexLabRegistry", true);
 
+        REGISTERFUNC(TrySetSceneAnnotation, "SexLabRegistry", true);
         REGISTERFUNC(HasSceneAnnotation, "SexLabRegistry", true);
         REGISTERFUNC(RemoveSceneAnnotation, "SexLabRegistry", true);
         REGISTERFUNC(AddSceneAnnotation, "SexLabRegistry", true);

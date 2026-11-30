@@ -225,6 +225,8 @@ bool Function HasSceneAnnotation(String asID, String asTag) native global
 Function RemoveSceneAnnotation(String asID, String asTag) native global
 ; Add a specific annotation to the given scene
 Function AddSceneAnnotation(String asID, String asTag) native global
+; Returns true only when adding or removing a legacy animation tag changes an annotation.
+bool Function TrySetSceneAnnotation(String asID, String asTag, bool abAdd) native global
 ; Get all annotations for the given scene
 String[] Function GetSceneAnnotations(String asID) native global
 

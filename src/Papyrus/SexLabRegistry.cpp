@@ -1004,6 +1004,28 @@ namespace Papyrus::SexLabRegistry
         return ret;
     }
 
+    bool TrySetSceneAnnotation(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_tag, bool a_add)
+    {
+        if (a_id.empty() || a_tag.empty())
+            return false;
+        bool changed = false;
+        if (!Registry::Library::GetSingleton()->EditScene(a_id, [&](auto* scene) {
+                auto& tags = scene->tags;
+                if (a_add) {
+                    if (tags.HasAnnotation(a_tag) || tags.HasTag(a_tag))
+                        return;
+                    tags.AddAnnotation(a_tag);
+                } else {
+                    if (!tags.HasAnnotation(a_tag))
+                        return;
+                    tags.RemoveAnnotation(a_tag);
+                }
+                changed = true;
+            }))
+            a_vm->TraceStack("Invalid scene id", a_stackID);
+        return changed;
+    }
+
     bool HasSceneAnnotation(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_tag)
     {
         bool result = false;

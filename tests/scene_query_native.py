@@ -229,6 +229,59 @@ void test() {
     }
     writer.join();
 } }
+namespace annotations {
+namespace RE {struct StaticFunctionTag{}; using BSFixedString=string;}
+struct VM{void TraceStack(const char*,int){}};
+struct TagData {
+    vector<string> _annotations;
+    bool HasTag(const string& tag)const{return tag=="Stock";}
+    bool HasAnnotation(const string&) const;
+    void AddAnnotation(string);
+    void RemoveAnnotation(const string&);
+};
+''' + ''.join(function(read('src/Registry/Define/Tags.cpp'), signature) for signature in (
+    'bool TagData::HasAnnotation(', 'void TagData::AddAnnotation(', 'void TagData::RemoveAnnotation(')) + r'''
+namespace Registry {
+struct Scene{TagData tags;};
+struct Library{
+    mutex m; Scene scene;
+    static Library* GetSingleton(){static Library lib;return &lib;}
+    bool EditScene(const string& id,auto edit){
+        lock_guard guard{m}; if(id!="scene")return false;
+        edit(&scene);return true;
+    }
+};
+}
+''' + function(registry, 'bool TrySetSceneAnnotation(') + r'''
+void test(){
+    VM vm;
+    auto change=[&](string id,string tag,bool add){
+        return TrySetSceneAnnotation(&vm,0,nullptr,id,tag,add);
+    };
+    for(bool add:{false,true}){
+        assert(!change("scene","",add));
+        assert(!change("missing","custom",add));
+        assert(!change("scene","Stock",add));
+    }
+    assert(!change("scene","missing",false));
+    auto& tags=Registry::Library::GetSingleton()->scene.tags;
+    // Scene YAML restores the annotation vector as supplied, including duplicates.
+    tags._annotations={"custom","Stock","custom"};
+    assert(change("scene","custom",false));
+    assert(!tags.HasAnnotation("custom") && !change("scene","custom",false));
+    assert(tags.HasAnnotation("Stock") && !change("scene","Stock",true));
+    assert(change("scene","Stock",false));
+    assert(tags.HasTag("Stock") && !tags.HasAnnotation("Stock"));
+
+    for(bool add:{true,false}){
+        bool first=false, second=false;
+        thread other([&]{first=change("scene","custom",add);});
+        second=change("scene","custom",add);
+        other.join();
+        assert(first!=second);
+    }
+    assert(Registry::Library::GetSingleton()->scene.tags._annotations.empty());
+} }
 namespace voices {
 namespace RE {struct StaticFunctionTag{};using BSFixedString=string;}
 namespace Registry {using FixedStringCompare=less<string>;}
@@ -237,7 +290,7 @@ void test(){
     assert((OrderVoiceSlots(nullptr,{"Zulu","old","Zulu",""},{"","Alpha","Zulu","Alpha"})==vector<string>{"Zulu","Alpha"}));
     assert(OrderVoiceSlots(nullptr,{"Zulu"},{""}).empty());
 }}
-int main(){voices::test();grid::test();graph_test::test();ranking::test();offsets::test();queries::test();}
+int main(){annotations::test();voices::test();grid::test();graph_test::test();ranking::test();offsets::test();queries::test();}
 '''
 
 with tempfile.TemporaryDirectory(prefix='sexlab-scene-query-tests-') as temp:
