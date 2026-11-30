@@ -56,6 +56,16 @@ def read_hash_file(hash_key):
 
 binary_arg = args.binary
 if args.decimal != 0:
-  binary_arg = bin(int(args.decimal))[2:]
+  try:
+    value = int(args.decimal)
+  except ValueError:
+    argparser.error("Decimal key must be an integer")
+  if not 0 <= value < 1 << 55:
+    argparser.error("Hash key must fit in 55 bits")
+  binary_arg = format(value, "b")
+if not 1 <= len(binary_arg) <= 55 or any(c not in "01" for c in binary_arg):
+  argparser.error("Binary key must consist of 1 to 55 bits")
+if len(binary_arg) > 11:
+  binary_arg = binary_arg.zfill(55)
 
 read_hash_file(binary_arg)

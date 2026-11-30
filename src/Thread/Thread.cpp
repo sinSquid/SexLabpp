@@ -256,7 +256,9 @@ namespace Thread
             p.uniquePermutations = static_cast<uint8_t>(uniquePositions[p.data.GetActor()].size());
         }
         baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
-        activeScene->furnitureOffset.Apply(baseCoordinates);
+        Registry::Library::GetSingleton()->ReadScene(activeScene, [&](const auto* scene) {
+            scene->furnitureOffset.Apply(baseCoordinates);
+        });
         activeAssignment = assignments.begin();
 
         if (auto* sceneHUD = Interface::SceneHUD::GetSingleton().GetForThread(linkedQst))
@@ -325,7 +327,10 @@ namespace Thread
     {
         const auto actor = activeAssignment->at(a_position);
         const auto& position = activeStage->positions[a_position];
-        const auto& coordinate = position.offset.ApplyReturn(baseCoordinates);
+        auto coordinate = baseCoordinates;
+        Registry::Library::GetSingleton()->ReadScene(activeScene, [&](const auto*) {
+            position.offset.Apply(coordinate);
+        });
         constexpr float positionToleranceSquared = 0.25f;
         constexpr float rotationTolerance = 0.008726646f;
         constexpr float fullRotation = 6.283185307f;
@@ -364,7 +369,9 @@ namespace Thread
             center.SetReference(a_ref, inBounds.front());
         }
         baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
-        activeScene->furnitureOffset.Apply(baseCoordinates);
+        Registry::Library::GetSingleton()->ReadScene(activeScene, [&](const auto* scene) {
+            scene->furnitureOffset.Apply(baseCoordinates);
+        });
         AdvanceScene(activeStage);
         return true;
     }
@@ -376,11 +383,11 @@ namespace Thread
 
         // scene/furniture offset
         if (actorFormId == 0) {
+            baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
             Registry::Library::GetSingleton()->EditScene(activeScene, [&](Registry::Scene* scene) {
                 scene->furnitureOffset.SetOffset(value, axis);
+                scene->furnitureOffset.Apply(baseCoordinates);
             });
-            baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
-            activeScene->furnitureOffset.Apply(baseCoordinates);
             RealignActors();
 
         // position offset

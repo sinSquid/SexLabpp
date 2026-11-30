@@ -1174,6 +1174,10 @@ bool _animationStarted
 bool _animationSyncPending
 bool _sceneResetSyncPending
 float _nextSceneResetAt
+
+Function ClearSceneResetDeadline()
+	_nextSceneResetAt = 0.0
+EndFunction
 String _queuedSceneReset
 String Function GetQueuedSceneReset()
 	return _queuedSceneReset
@@ -1260,7 +1264,7 @@ State Animating
 	EndFunction
 
 	bool Function ResetScene(String asNewScene)
-		float now = SexLabUtil.GetCurrentGameRealTime()
+		float now = Utility.GetCurrentRealTime()
 		If (_sceneResetSyncPending || now < _nextSceneResetAt)
 			Log("Ignoring scene reset while the previous reset is still settling", "ResetScene()")
 			return true
@@ -1709,7 +1713,7 @@ State Animating
 		String queuedScene = _queuedSceneReset
 		_queuedSceneReset = ""
 		If (completedSceneReset)
-			_nextSceneResetAt = SexLabUtil.GetCurrentGameRealTime() + SCENE_RESET_SETTLE_TIME
+			_nextSceneResetAt = Utility.GetCurrentRealTime() + SCENE_RESET_SETTLE_TIME
 		ElseIf (queuedScene && queuedScene != GetActiveScene())
 			ResetScene(queuedScene)
 			return

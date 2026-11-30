@@ -165,7 +165,7 @@ def timer_paths():
     control.update(PlaybackRevision=1, IsCurrentPlayback=lambda revision: revision == 1,
                    ResumePlaybackUpdates=lambda revision: subscribed.__setitem__(0, revision == 1))
     env = dict(control, _sceneResetSyncPending=False, _nextSceneResetAt=0, _animationSyncPending=False,
-               SexLabUtil=NS(GetCurrentGameRealTime=lambda: 1), asNewScene='bad', GetActiveScene=lambda: 'old',
+               Utility=NS(GetCurrentRealTime=lambda: 1), asNewScene='bad', GetActiveScene=lambda: 'old',
                _Positions=Array(), _StageHistory=Array(['a']), AddExperience=lambda *a: None, SetActiveScene=lambda s: False)
     env['ResetSceneAtStage'] = lambda scene, stage, revision: execute(body('sslThreadModel', 'ResetSceneAtStage'),
         dict(env, asNewScene=scene, asStage=stage, aiRevision=revision))[0]
@@ -352,7 +352,7 @@ test('P17 legacy bed predicates (native bitmask adapter tested separately)',beds
 
 
 def statistics():
-    native=NS(GetAllEncounters=lambda *a:Array(['a','b','c']),GetTimesMet=lambda player,actor:dict(a=1,b=8,c=3)[actor])
+    native=NS(GetTopEncounterPartners=lambda player,limit:Array(['b','c','a'][:limit]) if player==1 else Array())
     for limit,expected in [(0,[]),(1,['b']),(3,['b','c','a']),(5,['b','c','a'])]:
         result,_=execute(body('sslActorStats','MostUsedPlayerSexPartners'),dict(common,MaxActors=limit,SexLabStatistics=native,Game=NS(GetPlayer=lambda:1)))
         assert result==expected,(limit,result)

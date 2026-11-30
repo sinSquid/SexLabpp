@@ -101,7 +101,7 @@ for pending, settling, expected_close in ((False, True, False), (True, False, Tr
     e, calls = fixture()
     e['OpenSceneSelect']()
     e.update(_sceneResetSyncPending=settling, _nextSceneResetAt=0,
-             _animationSyncPending=pending, SexLabUtil=m['SimpleNamespace'](GetCurrentGameRealTime=lambda: 1),
+             _animationSyncPending=pending, Utility=m['SimpleNamespace'](GetCurrentRealTime=lambda: 1),
              Log=lambda *args: None)
     def reset(scene):
         e['asNewScene'] = scene

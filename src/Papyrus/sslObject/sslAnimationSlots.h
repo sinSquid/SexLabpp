@@ -7,7 +7,7 @@ namespace Papyrus::AnimationSlots
     std::vector<RE::BSFixedString> PickByActorsImpl(VM* a_vm, StackID a_stackID, RE::TESQuest* a_qst, std::vector<RE::Actor*> a_positions, std::vector<std::string_view> a_tags);
 
     std::vector<RE::BSFixedString> GetAllPackages(RE::StaticFunctionTag*);
-    std::vector<RE::BSFixedString> CreateProxyArray(RE::StaticFunctionTag*, uint32_t a_returnsize, uint32_t crt_specifier, RE::BSFixedString a_tags, RE::BSFixedString a_package);
+    std::vector<RE::BSFixedString> CreateProxyArray(RE::StaticFunctionTag*, int32_t a_returnsize, uint32_t crt_specifier, RE::BSFixedString a_tags, RE::BSFixedString a_package);
     std::vector<int32_t> FindProxyIndices(RE::StaticFunctionTag*, std::vector<RE::BSFixedString> a_proxies, std::vector<RE::BSFixedString> a_scenes, int32_t a_limit);
 
     inline bool Register(VM* a_vm)

@@ -62,6 +62,7 @@ int Property ENC_Submissive	= 3	AutoReadOnly Hidden
 int Property ENC_Dominant	  = 4	AutoReadOnly Hidden
 
 ; Return a list of all encounters with this actor, sorted and beginning with the least recent one
+Actor[] Function GetTopEncounterPartners(Actor akActor, int aiLimit) native global
 Actor[] Function GetAllEncounters(Actor akActor) native global
 ; Return an array of all actors that this actor assaulted
 Actor[] Function GetAllEncounteredVictims(Actor akActor) native global

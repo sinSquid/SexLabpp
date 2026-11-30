@@ -285,14 +285,15 @@ namespace Papyrus::SexLabRegistry
         const auto tagdetail = Registry::TagDetails{ a_tags };
         const auto lib = Registry::Library::GetSingleton();
         for (auto&& sceneid : a_sceneids) {
-            const auto scene = lib->GetSceneById(sceneid);
-            if (!scene) {
+            const Registry::Scene* compatible = nullptr;
+            if (!lib->ReadScene(sceneid, [&](const Registry::Scene* scene) {
+                    if (scene->IsCompatibleTags(tagdetail))
+                        compatible = scene;
+                })) {
                 a_vm->TraceStack("Invalid scene id ", a_stackID);
                 break;
             }
-            if (!scene->IsCompatibleTags(tagdetail))
-                continue;
-            if (scene->FindAssignments(fragments, true).empty())
+            if (!compatible || compatible->FindAssignments(fragments, true).empty())
                 continue;
             ret.push_back(sceneid);
         }
@@ -806,15 +807,21 @@ namespace Papyrus::SexLabRegistry
     std::vector<float> GetSceneOffset(STATICARGS, RE::BSFixedString a_id)
     {
         std::vector<float> argRet{ 0, 0, 0, 0 };
-        SCENE(argRet);
-        return scene->furnitureOffset.GetOffset().AsVector();
+        if (!Registry::Library::GetSingleton()->ReadScene(a_id, [&](const auto* scene) {
+                argRet = scene->furnitureOffset.GetOffset().AsVector();
+            }))
+            a_vm->TraceStack("Invalid scene id", a_stackID);
+        return argRet;
     }
 
     std::vector<float> GetSceneOffsetRaw(STATICARGS, RE::BSFixedString a_id)
     {
         std::vector<float> argRet{ 0, 0, 0, 0 };
-        SCENE(argRet);
-        return scene->furnitureOffset.GetRawOffset().AsVector();
+        if (!Registry::Library::GetSingleton()->ReadScene(a_id, [&](const auto* scene) {
+                argRet = scene->furnitureOffset.GetRawOffset().AsVector();
+            }))
+            a_vm->TraceStack("Invalid scene id", a_stackID);
+        return argRet;
     }
 
     void SetSceneOffset(STATICARGS, RE::BSFixedString a_id, float a_value, Registry::CoordinateType a_idx)
@@ -867,7 +874,10 @@ namespace Papyrus::SexLabRegistry
         SCENE(argRet);
         STAGE(argRet);
         POSITION(argRet);
-        return stage->positions[n].offset.GetOffset().AsVector();
+        lib->ReadScene(scene, [&](const auto*) {
+            argRet = stage->positions[n].offset.GetOffset().AsVector();
+        });
+        return argRet;
     }
 
     std::vector<float> GetStageOffsetRaw(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n)
@@ -876,7 +886,10 @@ namespace Papyrus::SexLabRegistry
         SCENE(argRet);
         STAGE(argRet);
         POSITION(argRet);
-        return stage->positions[n].offset.GetRawOffset().AsVector();
+        lib->ReadScene(scene, [&](const auto*) {
+            argRet = stage->positions[n].offset.GetRawOffset().AsVector();
+        });
+        return argRet;
     }
 
     void SetStageOffset(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n, float a_value, Registry::CoordinateType a_idx)

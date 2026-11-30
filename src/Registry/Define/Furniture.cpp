@@ -1,5 +1,7 @@
 #include "Furniture.h"
 
+#include <numbers>
+
 #include "Registry/Util/RayCast.h"
 #include "Registry/Util/RayCast/ObjectBound.h"
 
@@ -150,7 +152,8 @@ namespace Registry
 
     std::vector<FurnitureOffset> FurnitureDetails::GetCoordinatesInBound(RE::TESObjectREFR* a_ref, REX::EnumSet<FurnitureType::Value> a_filter) const
     {
-        if (a_ref->GetAngleX() > Settings::fFurnitureTiltTolerance || a_ref->GetAngleY() > Settings::fFurnitureTiltTolerance) {
+        const auto tilt = [](float angle) { return std::abs(std::remainder(angle, 2.0f * std::numbers::pi_v<float>)); };
+        if (tilt(a_ref->GetAngleX()) > Settings::fFurnitureTiltTolerance || tilt(a_ref->GetAngleY()) > Settings::fFurnitureTiltTolerance) {
             logger::error("GetCoordinatesInBound: Reference {} is tilted too much. X: {}, Y: {}", a_ref->GetFormID(), a_ref->GetAngleX(), a_ref->GetAngleY());
             return {};
         }
@@ -193,30 +196,43 @@ namespace Registry
             } while (true);
             return false;
         };
+        float radius = Settings::fFurnitureSquare;
+        float step = Settings::fFurnitureSquareStepSize;
+        // Limit the two-dimensional ray grid before converting the configured ratio to an integer.
+        constexpr unsigned maxSamplesPerAxis = 64;
+        if (!std::isfinite(radius) || radius < 0 || !std::isfinite(step) || step <= 0 ||
+            2.0 * radius / step >= maxSamplesPerAxis) {
+            radius = 32.0f;
+            step = 8.0f;
+        }
+        const auto samples = static_cast<unsigned>(2.0 * radius / step) + 1;
         std::vector<FurnitureOffset> ret{};
         for (auto&& it : data) {
             const auto& [type, offset] = it;
             if (!a_filter.any(type.value)) {
                 continue;
             }
-            constexpr auto& radius = Settings::fFurnitureSquare;
-            constexpr auto& step = Settings::fFurnitureSquareStepSize;
             const auto offsetLocation = offset.ApplyReturn(referenceCoordinates);
             auto raycastTarget = offsetLocation.AsVec4(0.0f), raycastStart = offsetLocation.AsVec4(0.0f);
             raycastTarget.z += Settings::fFurnitureSquareHeight;
             raycastStart.z += Settings::fFurnitureSquareFloorSkip;
             // check the place surrounding the center to see if there is anything occupying it (walls, furniture, etc)
-            for (float x = raycastStart.x - radius; x <= raycastStart.x + radius; x += step) {
-                for (float y = raycastStart.y - radius; y <= raycastStart.y + radius; y += step) {
+            bool sampled = false;
+            for (unsigned ix = 0; ix < samples; ++ix) {
+                const float x = raycastStart.x + static_cast<float>(static_cast<double>(ix) * step - radius);
+                for (unsigned iy = 0; iy < samples; ++iy) {
+                    const float y = raycastStart.y + static_cast<float>(static_cast<double>(iy) * step - radius);
                     glm::vec4 point(x, y, raycastStart.z, 0.0f);
                     if (glm::distance(point, raycastStart) > radius)
                         continue;
+                    sampled = true;
                     if (!castRay(point, raycastTarget)) {
                         goto Next_Iteration;
                     }
                 }
             }
-            ret.push_back(it);
+            if (sampled || castRay(raycastStart, raycastTarget))
+                ret.push_back(it);
 Next_Iteration:;
         }
         return ret;

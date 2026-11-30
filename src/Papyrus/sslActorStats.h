@@ -51,6 +51,7 @@ namespace Papyrus::ActorStats
     RE::BSFixedString GetCustomStatStr(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor, RE::BSFixedString a_stat, RE::BSFixedString a_default);
     void DeleteCustomStat(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor, RE::BSFixedString a_stat);
 
+    std::vector<RE::Actor*> GetTopEncounterPartners(RE::StaticFunctionTag*, RE::Actor* a_actor, int32_t a_limit);
     std::vector<RE::Actor*> GetAllEncounters(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor);
     std::vector<RE::Actor*> GetAllEncounteredVictims(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor);
     std::vector<RE::Actor*> GetAllEncounteredAssailants(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor);
@@ -86,6 +87,7 @@ namespace Papyrus::ActorStats
         REGISTERFUNC(GetCustomStatStr, "SexLabStatistics", true);
         REGISTERFUNC(DeleteCustomStat, "SexLabStatistics", true);
 
+        REGISTERFUNC(GetTopEncounterPartners, "SexLabStatistics", true);
         REGISTERFUNC(GetAllEncounters, "SexLabStatistics", true);
         REGISTERFUNC(GetAllEncounteredVictims, "SexLabStatistics", true);
         REGISTERFUNC(GetAllEncounteredAssailants, "SexLabStatistics", true);

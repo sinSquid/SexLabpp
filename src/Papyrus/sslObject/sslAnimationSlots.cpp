@@ -106,11 +106,13 @@ namespace Papyrus::AnimationSlots
         return ret;
     }
 
-    std::vector<RE::BSFixedString> CreateProxyArray(RE::StaticFunctionTag*, uint32_t a_returnsize, uint32_t crt_specifier, RE::BSFixedString a_tags, RE::BSFixedString a_package)
+    std::vector<RE::BSFixedString> CreateProxyArray(RE::StaticFunctionTag*, int32_t a_returnsize, uint32_t crt_specifier, RE::BSFixedString a_tags, RE::BSFixedString a_package)
     {
         std::vector<const Registry::Scene*> ret{};
-        if (a_returnsize > 0)
-            ret.reserve(a_returnsize);
+        if (a_returnsize < 0) {
+            logger::warn("CreateProxyArray: negative result limit {}", a_returnsize);
+            return {};
+        }
         auto tags = Registry::TagDetails{ a_tags };
         const auto lib = Registry::Library::GetSingleton();
         RE::BSFixedString hash = "";
@@ -131,7 +133,7 @@ namespace Papyrus::AnimationSlots
             if (!a_scene->IsCompatibleTags(tags))
                 return false;
             ret.push_back(a_scene);
-            return a_returnsize > 0 && ret.size() == a_returnsize;
+            return a_returnsize > 0 && ret.size() == static_cast<size_t>(a_returnsize);
         });
         std::sort(ret.begin(), ret.end(), [](const Registry::Scene*& a, const auto& b) {
             return a->name < b->name;

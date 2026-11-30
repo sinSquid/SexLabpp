@@ -105,10 +105,17 @@ namespace Registry
         uint64_t stage_count;
         Decode::Read(a_stream, stage_count);
         stages.reserve(stage_count);
+        const auto compareIds = [](const std::string& lhs, const std::string& rhs) {
+            return _stricmp(lhs.c_str(), rhs.c_str()) < 0;
+        };
+        std::map<std::string, const Stage*, decltype(compareIds)> stagesById{ compareIds };
         for (size_t i = 0; i < stage_count; i++) {
             const auto& stage = stages.emplace_back(
                 std::make_unique<Stage>(a_stream, a_version, positions.size()));
 
+            if (stage->id.front() == '\0' || !stagesById.try_emplace(stage->id, stage.get()).second) {
+                throw std::runtime_error(std::format("Empty or duplicate stage ID {} in scene {}", stage->id, id));
+            }
             tags.AddTag(stage->tags);
             if (stage->id == startstage) {
                 start_animation = stage.get();
@@ -131,8 +138,8 @@ namespace Registry
         std::string vertexid(Decode::ID_SIZE, 'X');
         for (size_t i = 0; i < graph_vertices; i++) {
             a_stream.read(vertexid.data(), Decode::ID_SIZE);
-            const auto vertex = GetStageByID(vertexid.data());
-            if (!vertex) {
+            const auto vertex = stagesById.find(vertexid);
+            if (vertex == stagesById.end()) {
                 const auto err = std::format("Invalid vertex: {} in scene: {}", vertexid, id);
                 throw std::runtime_error(err.c_str());
             }
@@ -142,14 +149,17 @@ namespace Registry
             std::string edgeid(Decode::ID_SIZE, 'X');
             for (size_t n = 0; n < edge_count; n++) {
                 a_stream.read(edgeid.data(), Decode::ID_SIZE);
-                const auto edge = GetStageByID(edgeid.data());
-                if (!edge) {
+                const auto edge = stagesById.find(edgeid);
+                if (edge == stagesById.end()) {
                     const auto err = std::format("Invalid edge: {} for vertex: {} in scene: {}", edgeid, vertexid, id);
                     throw std::runtime_error(err.c_str());
                 }
-                edges.push_back(edge);
+                edges.push_back(edge->second);
             }
-            graph.insert(std::make_pair(vertex, edges));
+            // With one record per stage, a repeated vertex also leaves a stage uncovered.
+            if (!graph.try_emplace(vertex->second, std::move(edges)).second) {
+                throw std::runtime_error(std::format("Duplicate graph vertex {} in scene {}", vertexid, id));
+            }
         }
         // --- Misc
         Decode::Read(a_stream, *reinterpret_cast<uint32_t*>(&furnitureTypes));

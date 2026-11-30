@@ -120,7 +120,11 @@ Function RequestStopAll(bool abGameLoad)
   int i = Threads.Length
   While (i > 0)
     i -= 1
-    StopThread(Threads[i])
+    sslThreadController slot = Threads[i]
+    If (abGameLoad && slot)
+      slot.ClearSceneResetDeadline()
+    EndIf
+    StopThread(slot)
   EndWhile
   _stopRequestsInProgress -= 1
   CompletePendingStopNotifications()

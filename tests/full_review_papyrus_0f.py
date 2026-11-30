@@ -67,7 +67,8 @@ class PapyrusFullReviewFixes(unittest.TestCase):
 
     def test_full_initialize_clears_custom_timers(self):
         no = lambda *a, **kw: None
-        env = dict(SetupRevision=7, UnregisterForUpdate=no, UnregisterForUpdateGameTime=no,
+        env = dict(SetupRevision=7, RecycleRevision=1, _endingCleanupRunning=False, _initializeAfterEnding=False,
+                   _setupAliasesAfterEnding=False, _nextSceneResetAt=123.0, UnregisterForUpdate=no, UnregisterForUpdateGameTime=no,
                    Config=NS(DisableThreadControl=no, StageTimer=Array([10., 15.])), self=object(),
                    ActorAlias=Array(), CenterAlias=NS(TryToClear=no),
                    PapyrusUtil=NS(ActorArray=lambda n: Array()),
@@ -75,6 +76,7 @@ class PapyrusFullReviewFixes(unittest.TestCase):
                    FURNI_ALLOW=1, DestroyInstance=no, GoToState=no, STATE_IDLE='Unlocked',
                    _CustomTimers=Array([77., 88.]))
         call('sslThreadModel', 'Initialize', env, 1)
+        self.assertEqual(env['_nextSceneResetAt'], 0.0)
         result, _ = engine['execute'](getter('sslThreadModel', 'Timers'), env)
         self.assertEqual(result, [10., 15.])
         # A custom setter remains valid until full Initialize; no quick-reset path clears it.

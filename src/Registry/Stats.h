@@ -157,6 +157,7 @@ namespace Registry::Statistics
         bool ForEachEncounter(std::function<bool(ActorEncounter&)> a_func);
 
         void AddEncounter(RE::Actor* fst, RE::Actor* snd, ActorEncounter::EncounterType a_type);
+        std::vector<RE::Actor*> GetTopEncounterPartners(RE::Actor* a_actor, int32_t a_limit) const;
         RE::Actor* GetMostRecentEncounter(RE::Actor* a_actor, ActorEncounter::EncounterType a_type);
 
         int GetNumberEncounters(RE::Actor* a_actor);

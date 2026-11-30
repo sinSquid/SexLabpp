@@ -169,36 +169,35 @@ sslBaseAnimation[] function GetByDefaultTags(int Males, int Females, bool IsAggr
     tags_ = PapyrusUtil.PushString(tags_, "-Forced")
   EndIf
   If (UsingBed)
-    int where = tags_.Find("Furniture")
-    If (where == -1)
-      tags_.Find("~Furniture")
-    EndIf
-    If (where == -1)
-      tags_ = PapyrusUtil.PushString(tags_, "-Furniture")
-    Else
-      tags_[where] = "-Furniture"
-    EndIf
-    where = tags_.Find("Standing")
-    If (where == -1)
-      tags_.Find("~Standing")
-    EndIf
-    If (where == -1)
-      tags_ = PapyrusUtil.PushString(tags_, "-Standing")
-    Else
-      tags_[where] = "-Standing"
-    EndIf
+    tags_ = ExcludeDefaultTag(tags_, "Furniture")
+    tags_ = ExcludeDefaultTag(tags_, "Standing")
   Else
-    int where = tags_.Find("BedOnly")
-    If (where == -1)
-      tags_.Find("~BedOnly")
-    EndIf
-    If (where == -1)
-      tags_ = PapyrusUtil.PushString(tags_, "-BedOnly")
-    Else
-      tags_[where] = "-BedOnly"
-    EndIf
+    tags_ = ExcludeDefaultTag(tags_, "BedOnly")
   EndIf
   return AsBaseAnimation(GetByTypeImpl(Males + Females, Males, Females, PapyrusUtil.ClearEmpty(tags_)))
+EndFunction
+
+String[] Function ExcludeDefaultTag(String[] akTags, String asTag)
+  String optional = "~" + asTag
+  String excluded = "-" + asTag
+  bool found = false
+  int i = 0
+  While (i < akTags.Length)
+    String item = akTags[i]
+    If (item == asTag || item == optional || item == excluded)
+      If (found)
+        akTags[i] = "" ; GetByDefaultTags clears empty entries before the native query.
+      Else
+        akTags[i] = excluded
+        found = true
+      EndIf
+    EndIf
+    i += 1
+  EndWhile
+  If (!found)
+    return PapyrusUtil.PushString(akTags, excluded)
+  EndIf
+  return akTags
 EndFunction
 
 ; ------------------------------------------------------- ;

@@ -365,6 +365,8 @@ class EndingCleanupTests(unittest.TestCase):
                     recycled = NS(RecycleRevision=1, STATUS_IDLE=0, GetStatus=lambda: 0, Initialize=lambda: None,
                                   IsEndingRecyclePending=lambda: False)
                     participants = [slot, recycled] if reuse else [slot]
+                    for participant in participants:
+                        participant.ClearSceneResetDeadline = lambda: call("sslThreadModel", "ClearSceneResetDeadline", env)
                     slots = dict(Threads=Array(participants), ModEvent=events,
                                  StopThread=lambda target: engine["execute"](
                                      stop, dict(Slot=target, sslLog=NS(Log=lambda _: None))),
@@ -420,14 +422,14 @@ class EndingCleanupTests(unittest.TestCase):
             with self.subTest(boundary=boundary):
                 notices = []
                 inject = True
-                first = NS(IsEndingRecyclePending=lambda: False)
-                second = NS(pending=False)
+                first = NS(IsEndingRecyclePending=lambda: False, ClearSceneResetDeadline=lambda: None)
+                second = NS(pending=False, ClearSceneResetDeadline=lambda: None)
                 second.IsEndingRecyclePending = lambda: second.pending
 
                 def invoke(method, **kwargs):
                     # Reentrant Papyrus functions keep separate invocation locals.
                     saved = {name: slots.get(name) for name in
-                             ("i", "revision", "handle", "loadHandle", "notifyLoad", "abGameLoad")}
+                             ("i", "slot", "revision", "handle", "loadHandle", "notifyLoad", "abGameLoad")}
                     try:
                         slots.update(kwargs)
                         call("sslThreadSlots", method, slots)

@@ -24,6 +24,7 @@ Function DeleteVoice(Actor akActor) native global
 ; *-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-*-* ;
 
 String[] Function GetAllVoices(String asRaceKey) native global
+String[] Function OrderVoiceSlots(String[] existing, String[] available) native global
 Actor[] Function GetAllCachedUniqueActorsSorted(Actor akSecondPriority) native global
 String Function SelectVoiceByRace(String asRaceKey) native global
 
@@ -69,20 +70,67 @@ sslBaseVoice[] property Voices hidden
 	endFunction
 endProperty
 
+; On the first sync include any legacy bindings restored from a save.
+int _lastBoundVoiceSlot = 2147483647
+bool RegisterLock = false
+
+Function AcquireVoiceLock()
+	while RegisterLock
+		Utility.WaitMenuMode(0.05)
+	endWhile
+	RegisterLock = true
+EndFunction
+
 Function SyncBackend()
-	Alias[] aliases = GetAliases()
-	String[] arr = GetAllVoices("")
+	AcquireVoiceLock()
+	SyncVoiceAliases(GetAliases())
+	RegisterLock = false
+EndFunction
+
+Function SyncVoiceAliases(Alias[] aliases)
+	String[] names = GetAllVoices("")
+	; Size the snapshot for old bindings as well as the currently available IDs.
+	int capacity = aliases.Length
+	If (_lastBoundVoiceSlot < capacity && names.Length < capacity)
+		capacity = names.Length
+		If (_lastBoundVoiceSlot >= capacity)
+			capacity = _lastBoundVoiceSlot + 1
+		EndIf
+	EndIf
+	String[] existing = Utility.CreateStringArray(capacity)
+	int count = 0
 	int i = 0
-	int ii = 0
-	While (i < aliases.Length && ii < arr.Length)
-		sslBaseVoice v = aliases[i] as sslBaseVoice
-		If (v)
-			v.Registry = v.GOTTA_LOVE_PEOPLE_WHO_THINK_REGISTRATION_FUNCTIONS_ARE_JUST_DECORATION
-			v.Registry = arr[ii]
-			ii += 1
+	int lastOccupied = -1
+	While (i < aliases.Length && (count < names.Length || i <= _lastBoundVoiceSlot))
+		sslBaseVoice slot = aliases[i] as sslBaseVoice
+		If (slot && slot.Registered)
+			lastOccupied = i
+			existing[count] = slot.Registry
+			count += 1
 		EndIf
 		i += 1
 	EndWhile
+	String[] ordered = OrderVoiceSlots(existing, names)
+	count = ordered.Length
+	i = 0
+	int next = 0
+	int highest = -1
+	While (i < aliases.Length && (next < count || i <= lastOccupied))
+		sslBaseVoice target = aliases[i] as sslBaseVoice
+		If (target)
+			If (next < count)
+				If (target.Registry != ordered[next])
+					target.BindBackendVoice(ordered[next])
+				EndIf
+				highest = i
+				next += 1
+			ElseIf (target.Registered)
+				target.BindBackendVoice("")
+			EndIf
+		EndIf
+		i += 1
+	EndWhile
+	_lastBoundVoiceSlot = highest
 EndFunction
 
 ; Libraries
@@ -138,7 +186,7 @@ endFunction
 
 sslBaseVoice[] function GetAllGender(int Gender)
 	bool[] Valid = Utility.CreateBoolArray(Slotted)
-	int i = Slotted
+	int i = Valid.Length
 	while i
 		i -= 1
 		sslBaseVoice Slot = GetBySlot(i)
@@ -290,38 +338,50 @@ endFunction
 
 sslBaseVoice[] function GetList(bool[] Valid)
 	sslBaseVoice[] Output
-	if Valid.Length > 0 && Valid.Find(true) != -1
-		int n = Valid.Find(true)
-		int i = PapyrusUtil.CountBool(Valid, true)
-		; Trim over 100 to random selection
-		if i > 100
-			int end = Valid.RFind(true) - 1
-			while i > 100
-				int rand = Valid.Find(true, Utility.RandomInt(n, end))
-				if rand != -1 && Valid[rand]
-					Valid[rand] = false
-					i -= 1
-				endIf
-				if i == 101 ; To be sure only 100 stay
-					i = PapyrusUtil.CountBool(Valid, true)
-					n = Valid.Find(true)
-					end = Valid.RFind(true) - 1
-				endIf
-			endWhile
-		endIf
-		; Get list
-		Output = sslUtility.VoiceArray(i)
-		while n != -1 && i > 0
-			i -= 1
-			Output[i] = GetNthAlias(n) as sslBaseVoice
-			n += 1
-			if n < Slotted
-				n = Valid.Find(true, n)
-			else
-				n = -1
+	if Valid.Length == 0
+		return Output
+	endIf
+	int first = Valid.Find(true)
+	if first < 0
+		return Output
+	endIf
+	int limit = Slotted
+	if first >= limit
+		return Output
+	endIf
+
+	int count = 0
+	if Valid.Length <= limit
+		limit = Valid.Length
+		count = PapyrusUtil.CountBool(Valid, true)
+	else
+		int cursor = first
+		while cursor >= 0 && cursor < limit
+			count += 1
+			cursor = Valid.Find(true, cursor + 1)
+		endWhile
+	endIf
+	if count > 100
+		int last = Valid.RFind(true, limit - 1)
+		while count > 100
+			int removed = Valid.Find(true, Utility.RandomInt(first, last - 1))
+			Valid[removed] = false
+			count -= 1
+			if removed == first
+				first = Valid.Find(true, first + 1)
+			elseIf removed == last
+				last = Valid.RFind(true, last - 1)
 			endIf
 		endWhile
 	endIf
+
+	Output = sslUtility.VoiceArray(count)
+	int index = first
+	while index >= 0 && index < limit && count > 0
+		count -= 1
+		Output[count] = GetNthAlias(index) as sslBaseVoice
+		index = Valid.Find(true, index + 1)
+	endWhile
 	return Output
 endFunction
 
@@ -357,7 +417,8 @@ endFunction
 
 int function FindByRegistrar(string Registrar)
 	if Registrar != ""
-		return Registry.Find(Registrar)
+		SyncBackend()
+		return FindVoiceSlot(GetAliases(), Registrar)
 	endIf
 	return -1
 endFunction
@@ -452,30 +513,44 @@ endFunction
 ; --- Object Registration                                 ;
 ; ------------------------------------------------------- ;
 
-int Function FindEmpty()
-	int n = Slotted
-	If (GetNthAlias(n + 1))
-		return n + 1
-	EndIf
+int Function FindVoiceSlot(Alias[] aliases, String registrar)
+	int i = 0
+	While (i < aliases.Length)
+		sslBaseVoice slot = aliases[i] as sslBaseVoice
+		If (slot && slot.Registry == registrar)
+			return i
+		EndIf
+		i += 1
+	EndWhile
 	return -1
 EndFunction
 
-bool RegisterLock = false
+int Function FindEmpty()
+	SyncBackend()
+	return FindVoiceSlot(GetAliases(), "")
+EndFunction
+
 int function Register(string Registrar)
-	if Registrar == "" || Registry.Find(Registrar) != -1
-		return -1
-	endIf
-	while RegisterLock
-		Utility.WaitMenuMode(0.5)
-	endWhile
-	RegisterLock = true
-	int ret = FindEmpty()
-	If (ret > -1 && !sslBaseVoice.InitializeVoiceObject(Registrar))
-		RegisterLock = false
+	If (Registrar == "")
 		return -1
 	EndIf
+	AcquireVoiceLock()
+	Alias[] aliases = GetAliases()
+	SyncVoiceAliases(aliases)
+	int id = FindVoiceSlot(aliases, "")
+	If (id >= 0)
+		If (FindVoiceSlot(aliases, Registrar) < 0 && sslBaseVoice.InitializeVoiceObject(Registrar))
+			sslBaseVoice slot = aliases[id] as sslBaseVoice
+			slot.BindBackendVoice(Registrar)
+			If (id > _lastBoundVoiceSlot)
+				_lastBoundVoiceSlot = id
+			EndIf
+		Else
+			id = -1
+		EndIf
+	EndIf
 	RegisterLock = false
-	return ret
+	return id
 endFunction
 
 sslBaseVoice function RegisterVoice(string Registrar, Form CallbackForm = none, ReferenceAlias CallbackAlias = none)
@@ -487,10 +562,7 @@ sslBaseVoice function RegisterVoice(string Registrar, Form CallbackForm = none, 
 	int id = Register(Registrar)
 	sslBaseVoice Slot = GetBySlot(id)
 	if id != -1 && Slot != none
-		Slot.Initialize()
-		Slot.Registry = Slot.GOTTA_LOVE_PEOPLE_WHO_THINK_REGISTRATION_FUNCTIONS_ARE_JUST_DECORATION
-		Slot.Registry = Registrar
-		Slot.Enabled  = true
+		sslBaseVoice.SetEnabled(Registrar, true)
 		sslObjectFactory.SendCallback(Registrar, id, CallbackForm, CallbackAlias)
 	endIf
 	return Slot

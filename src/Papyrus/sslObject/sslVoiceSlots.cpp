@@ -211,6 +211,22 @@ namespace Papyrus::VoiceSlots
         Registry::Library::GetSingleton()->ClearVoice(a_actor->GetFormID());
     }
 
+    std::vector<RE::BSFixedString> OrderVoiceSlots(RE::StaticFunctionTag*, std::vector<RE::BSFixedString> a_existing, std::vector<RE::BSFixedString> a_available)
+    {
+        std::set<RE::BSFixedString, Registry::FixedStringCompare> remaining(a_available.begin(), a_available.end());
+        std::vector<RE::BSFixedString> ordered;
+        ordered.reserve(remaining.size());
+        for (const auto& name : a_existing) {
+            if (!name.empty() && remaining.erase(name))
+                ordered.push_back(name);
+        }
+        for (const auto& name : a_available) {
+            if (!name.empty() && remaining.erase(name))
+                ordered.push_back(name);
+        }
+        return ordered;
+    }
+
     std::vector<RE::BSFixedString> GetAllVoices(RE::StaticFunctionTag*, RE::BSFixedString a_racekey)
     {
         auto rk = a_racekey.empty() ? Registry::RaceKey{ Registry::RaceKey::None } : Registry::RaceKey{ a_racekey };

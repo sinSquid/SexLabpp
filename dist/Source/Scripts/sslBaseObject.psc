@@ -80,11 +80,11 @@ string[] function GetTags()
 endFunction
 
 bool Function HasTag(string Tag)
-	return Tag && !Tags.Length || Tags.Find(Tag) != -1
+	return Tag != "" && Tags.Length > 0 && Tags.Find(Tag) != -1
 EndFunction
 
 bool function AddTag(string Tag)
-	if Tag != "" && !Tags.Length || Tags.Find(Tag) == -1
+	if Tag != "" && !HasTag(Tag)
 		Tags = PapyrusUtil.PushString(Tags, Tag)
 		return true
 	endIf
@@ -92,7 +92,7 @@ bool function AddTag(string Tag)
 endFunction
 
 bool function RemoveTag(string Tag)
-	if Tag != "" && !Tags.Length || Tags.Find(Tag) != -1
+	if HasTag(Tag)
 		Tags = PapyrusUtil.RemoveString(Tags, Tag)
 		return true
 	endIf

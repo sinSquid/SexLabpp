@@ -1,5 +1,7 @@
 #include "OffsetAdjustPanel.h"
 
+#include "Registry/Library.h"
+
 #include <numbers>
 
 namespace Thread::Interface
@@ -114,16 +116,13 @@ namespace Thread::Interface
             a_target.positionIndex = positionIndex;
         }
 
-        const Registry::Coordinate* offset = nullptr;
-        if (a_target.isCenter) {
-            offset = &scene->furnitureOffset.GetOffset();
-        } else if (a_target.positionIndex < stage->positions.size()) {
-            offset = &stage->positions[a_target.positionIndex].offset.GetOffset();
-        }
-        if (!offset)
+        if (!a_target.isCenter && a_target.positionIndex >= stage->positions.size())
             return;
-
-        const std::array rawValues{ offset->location.x, offset->location.y, offset->location.z, offset->rotation };
+        Registry::Coordinate offset;
+        Registry::Library::GetSingleton()->ReadScene(scene, [&](const auto* current) {
+            offset = a_target.isCenter ? current->furnitureOffset.GetOffset() : stage->positions[a_target.positionIndex].offset.GetOffset();
+        });
+        const std::array rawValues{ offset.location.x, offset.location.y, offset.location.z, offset.rotation };
         for (std::size_t axisIndex = 0; axisIndex < kAxisDefinitions.size(); ++axisIndex) {
             auto& state = a_target.axes[axisIndex];
             const float value = kAxisDefinitions[axisIndex].coordinate == Registry::CoordinateType::R ?

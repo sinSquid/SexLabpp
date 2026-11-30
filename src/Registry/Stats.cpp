@@ -409,6 +409,44 @@ namespace Registry::Statistics
         _encounters.emplace_back(fst, snd, a_type);
     }
 
+    std::vector<RE::Actor*> StatisticsData::GetTopEncounterPartners(RE::Actor* a_actor, int32_t a_limit) const
+    {
+        if (!a_actor || a_limit <= 0)
+            return {};
+
+        struct Entry
+        {
+            RE::Actor* actor;
+            int32_t count;
+            size_t order;
+        };
+        std::vector<Entry> entries;
+        {
+            const std::shared_lock lock{ _m };
+            std::unordered_map<RE::FormID, int32_t> firstCount;
+            for (const auto& encounter : _encounters) {
+                const auto partner = encounter.GetPartner(a_actor);
+                if (!partner)
+                    continue;
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(partner->id);
+                if (!actor)
+                    continue;
+                // Legacy GetTimesMet returns the first matching record, even in a save with duplicates.
+                const auto first = firstCount.try_emplace(partner->id, encounter.GetTimesMet()).first;
+                entries.push_back({ actor, first->second, entries.size() });
+            }
+        }
+        const auto count = std::min(static_cast<size_t>(a_limit), entries.size());
+        std::partial_sort(entries.begin(), entries.begin() + count, entries.end(), [](const Entry& lhs, const Entry& rhs) {
+            return lhs.count != rhs.count ? lhs.count > rhs.count : lhs.order > rhs.order;
+        });
+        std::vector<RE::Actor*> result;
+        result.reserve(count);
+        for (size_t i = 0; i < count; ++i)
+            result.push_back(entries[i].actor);
+        return result;
+    }
+
     RE::Actor* StatisticsData::GetMostRecentEncounter(RE::Actor* a_actor, ActorEncounter::EncounterType a_type)
     {
         const std::shared_lock lock{ _m };

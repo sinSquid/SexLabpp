@@ -99,7 +99,7 @@ Actor[] Function SortActors(Actor[] Positions, bool FemaleFirst = true)
     Actor it = retVal[i]
     int _it = sexes[i]
     int n = i - 1
-    While(n >= 0 && !IsLesserGender(sexes[n], _it, FemaleFirst))
+    While(n >= 0 && IsLesserGender(_it, sexes[n], FemaleFirst))
       retVal[n + 1] = retVal[n]
       sexes[n + 1] = sexes[n]
       n -= 1
@@ -111,10 +111,8 @@ Actor[] Function SortActors(Actor[] Positions, bool FemaleFirst = true)
   return retVal
 EndFunction
 bool Function IsLesserGender(int i, int n, bool abFemaleFirst)
-  If (n == i)
-    return false
-  ElseIf (n == 0 && !abFemaleFirst)
-    return true
+  If (abFemaleFirst && ((i == 0 && n == 1) || (i == 1 && n == 0)))
+    return i == 1
   EndIf
   return i < n
 EndFunction

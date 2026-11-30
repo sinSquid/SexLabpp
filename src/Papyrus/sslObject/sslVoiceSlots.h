@@ -55,6 +55,7 @@ namespace Papyrus::VoiceSlots
     void StoreVoice(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor, RE::BSFixedString a_voice);
     void DeleteVoice(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor);
 
+    std::vector<RE::BSFixedString> OrderVoiceSlots(RE::StaticFunctionTag*, std::vector<RE::BSFixedString> a_existing, std::vector<RE::BSFixedString> a_available);
     std::vector<RE::BSFixedString> GetAllVoices(RE::StaticFunctionTag*, RE::BSFixedString a_racekey);
     std::vector<RE::Actor*> GetAllCachedUniqueActorsSorted(RE::StaticFunctionTag*, RE::Actor* a_sndprio);
     RE::BSFixedString SelectVoiceByRace(RE::StaticFunctionTag*, RE::BSFixedString a_racekey);
@@ -69,6 +70,7 @@ namespace Papyrus::VoiceSlots
         REGISTERFUNC(StoreVoice, "sslVoiceSlots", true);
         REGISTERFUNC(DeleteVoice, "sslVoiceSlots", true);
 
+        REGISTERFUNC(OrderVoiceSlots, "sslVoiceSlots", true);
         REGISTERFUNC(GetAllVoices, "sslVoiceSlots", true);
         REGISTERFUNC(GetAllCachedUniqueActorsSorted, "sslVoiceSlots", true);
         REGISTERFUNC(SelectVoiceByRace, "sslVoiceSlots", true);

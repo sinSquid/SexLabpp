@@ -561,38 +561,7 @@ Actor function MostUsedPlayerSexPartner2()
 	return MostUsedPlayerSexPartner()	; Original code was 1:1 the same as above
 endFunction
 Actor[] function MostUsedPlayerSexPartners(int MaxActors = 5)
-	Actor[] act = SexLabStatistics.GetAllEncounters(Game.GetPlayer())
-	If (MaxActors <= 0 || act.Length == 0)
-		return PapyrusUtil.ActorArray(0)
-	EndIf
-	int[] timesmet = Utility.CreateIntArray(act.Length)
-	int k = 0
-	While (k < act.Length)
-		timesmet[k] = SexLabStatistics.GetTimesMet(Game.GetPlayer(), act[k])
-		k += 1
-	EndWhile
-	; Sort times met s.t. highest is at [0]
-  int i = 1
-  While(i < act.Length)
-    Actor it = act[i]
-    int _it = timesmet[i]
-    int n = i - 1
-    While(n >= 0 && _it >= timesmet[n])
-      act[n + 1] = act[n]
-      timesmet[n + 1] = timesmet[n]
-      n -= 1
-    EndWhile
-    act[n + 1] = it
-    timesmet[n + 1] = _it
-    i += 1
-  EndWhile
-	Actor[] ret = PapyrusUtil.ActorArray(PapyrusUtil.ClampInt(MaxActors, 0, act.Length))
-	int j = 0
-	While (j < ret.Length)
-		ret[j] = act[j]
-		j += 1
-	EndWhile
-	return ret
+	return SexLabStatistics.GetTopEncounterPartners(Game.GetPlayer(), MaxActors)
 endFunction
 
 ; ------------------------------------------------------- ;
