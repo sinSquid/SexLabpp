@@ -119,6 +119,29 @@ namespace Thread::Collision
 
     }
 
+    template <class T>
+    struct CollisionHandler::MoveHavokHook
+    {
+        static void Install()
+        {
+            REL::Relocation<std::uintptr_t> vtable{ T::VTABLE[0] };
+            const auto slot = REL::Module::IsVR() ? 0x86 : 0x85;
+            original = vtable.write_vfunc(slot, Thunk);
+        }
+
+        static void Thunk(T* a_actor, bool a_forceRec)
+        {
+            original(a_actor, a_forceRec);
+            const std::unique_lock lock{ _mutex };
+            if (std::ranges::contains(_cache, a_actor->GetFormID())) {
+                // MoveHavok can replace or reattach the controller during a scene.
+                ApplyControllerLock(a_actor);
+            }
+        }
+
+        static inline REL::Relocation<decltype(Thunk)> original;
+    };
+
     void CollisionHandler::Install()
     {
         auto& trampoline = SKSE::GetTrampoline();
@@ -129,7 +152,11 @@ namespace Thread::Collision
         REL::Relocation<std::uintptr_t> target{ RELOCATION_ID(36359, 37350) };
         _originalApplyMovementDelta = trampoline.write_call<5>(target.address() + OFFSET(0xF0, 0xFB), Hook_ApplyMovementDelta);
 
-        logger::info("CollisionHandler hook installed.");
+        MoveHavokHook<RE::Actor>::Install();
+        MoveHavokHook<RE::Character>::Install();
+        MoveHavokHook<RE::PlayerCharacter>::Install();
+
+        logger::info("CollisionHandler hooks installed.");
     }
 
     void CollisionHandler::Clear()
@@ -216,6 +243,17 @@ namespace Thread::Collision
         }
     }
 
+    void CollisionHandler::ApplyControllerLock(RE::Actor* a_actor)
+    {
+        if (auto* process = a_actor->GetMiddleHighProcess()) {
+            if (auto* controller = process->charController.get()) {
+                // Snapshot a replacement before applying any flags or physics changes.
+                DisableRigidBodyPhysics(a_actor);
+                ConfigureControllerForNoCollision(controller);
+            }
+        }
+    }
+
     void CollisionHandler::RestoreRigidBodyPhysics(RE::Actor* a_actor)
     {
         const auto where = physicsStates.find(a_actor->GetFormID());
@@ -291,14 +329,8 @@ namespace Thread::Collision
         if (a_actor) {
             std::unique_lock lock{ _mutex };
             if (std::ranges::contains(_cache, a_actor->GetFormID())) {
-                if (auto* process = a_actor->GetMiddleHighProcess()) {
-                    if (auto* controller = process->charController.get()) {
-                        // A replacement controller needs its own pristine snapshot.
-                        DisableRigidBodyPhysics(a_actor);
-                        ConfigureControllerForNoCollision(controller);
-                        return;
-                    }
-                }
+                ApplyControllerLock(a_actor);
+                return;
             }
         }
         _originalApplyMovementDelta(a_actor, a_delta);
@@ -353,12 +385,7 @@ namespace Thread::Collision
         if (!actor)
             return;
 
-        DisableRigidBodyPhysics(actor);
-        if (auto* process = actor->GetMiddleHighProcess()) {
-            if (auto* controller = process->charController.get()) {
-                ConfigureControllerForNoCollision(controller);
-            }
-        }
+        ApplyControllerLock(actor);
 
         SetFootIKEnabled(actor, false);
     }

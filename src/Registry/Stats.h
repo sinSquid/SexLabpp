@@ -2,6 +2,7 @@
 
 #include <shared_mutex>
 #include <mutex>
+#include <span>
 
 #include "Registry/Define/RaceKey.h"
 #include "Registry/Define/Sex.h"
@@ -36,7 +37,7 @@ namespace Registry::Statistics
 
             Total
         };
-        ActorStats(SKSE::SerializationInterface* a_intfc, uint32_t a_version, uint32_t& a_remaining);
+        ActorStats(std::span<const std::byte>& a_data, uint32_t a_version, bool a_wideType = false);
         ActorStats(RE::Actor* owner);
         ~ActorStats() = default;
 
@@ -88,7 +89,7 @@ namespace Registry::Statistics
         struct EncounterObj
         {
             EncounterObj(RE::Actor* obj);
-            EncounterObj(SKSE::SerializationInterface* a_intfc, uint32_t& a_remaining);
+            EncounterObj(SKSE::SerializationInterface* a_intfc, std::span<const std::byte>& a_data);
 
             void Save(SKSE::SerializationInterface* a_intfc);
 
@@ -99,7 +100,7 @@ namespace Registry::Statistics
 
       public:
         ActorEncounter(RE::Actor* fst, RE::Actor* snd, EncounterType a_type);
-        ActorEncounter(SKSE::SerializationInterface* a_intfc, uint32_t& a_remaining, bool a_legacyCounts = false);
+        ActorEncounter(SKSE::SerializationInterface* a_intfc, std::span<const std::byte>& a_data, bool a_legacyCounts = false);
         ~ActorEncounter() = default;
 
         void Update(EncounterType a_type);

@@ -16,6 +16,11 @@ namespace Thread::Collision
         [[nodiscard]] static bool HasActor(RE::FormID a_actor);
 
       private:
+        template <class T>
+        struct MoveHavokHook;
+
+        // Caller holds _mutex.
+        static void ApplyControllerLock(RE::Actor* a_actor);
         static void ConfigureControllerForNoCollision(RE::bhkCharacterController* a_controller);
         static void DisableRigidBodyPhysics(RE::Actor* a_actor);
         static void RestoreRigidBodyPhysics(RE::Actor* a_actor);

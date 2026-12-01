@@ -26,6 +26,7 @@ namespace Serialization
         enum : std::uint32_t
         {
             _Version = 1,
+            // Fork v2 writes 32-bit custom type tags. Load also accepts upstream v2.
             _StatisticsVersion = 2,
 
             _Statistics = 'stcs',

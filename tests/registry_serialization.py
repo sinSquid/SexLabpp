@@ -7,6 +7,7 @@ REGISTRY_TEST_BASELINE=HEAD checks that the old writer fails the v2 size contrac
 from pathlib import Path
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -45,6 +46,8 @@ code = r'''
 #include <map>
 #include <mutex>
 #include <set>
+#include <span>
+#include <optional>
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
@@ -75,7 +78,7 @@ code += extract(header, 'enum StatisticID') + ';\n'
 code += r'''
  vector<float>_stats=vector<float>(Total);map<RE::BSFixedString,variant<float,RE::BSFixedString>>_custom;
  ActorStats()=default;
- ActorStats(SKSE::SerializationInterface*,uint32_t,uint32_t&);
+ ActorStats(std::span<const std::byte>&,uint32_t,bool=false);
  void Save(SKSE::SerializationInterface*);
  void SaveLegacy(SKSE::SerializationInterface*);
 };
@@ -84,11 +87,11 @@ enum class Sex : uint8_t {None, Male};
 struct ActorEncounter {
  struct EncounterObj {
   RE::FormID id{}; RaceKey race; Sex sex{};
-  EncounterObj()=default;EncounterObj(SKSE::SerializationInterface*,uint32_t&);
+  EncounterObj()=default;EncounterObj(SKSE::SerializationInterface*,std::span<const std::byte>&);
   void Save(SKSE::SerializationInterface*);
  };
  EncounterObj npc1,npc2;float _lastmet{};int32_t _timesmet{},_timesaggressor{},_timesvictim{},_timesdominant{},_timessubmissive{};
- ActorEncounter()=default;ActorEncounter(SKSE::SerializationInterface*,uint32_t&,bool=false);
+ ActorEncounter()=default;ActorEncounter(SKSE::SerializationInterface*,std::span<const std::byte>&,bool=false);
  void Save(SKSE::SerializationInterface*);
  auto GetParticipants()const{return std::tie(npc1,npc2);}
 };
@@ -104,7 +107,7 @@ code += extract(source, 'void ActorStats::Save(')
 if not BASE:
     helpers = source[source.index('    namespace\n'):source.index('    ActorStats::ActorStats(RE::Actor*')]
     code += helpers
-    code += extract(source, 'ActorStats::ActorStats(SKSE::SerializationInterface*')
+    code += extract(source, 'ActorStats::ActorStats(std::span<const std::byte>')
     for signature in ('ActorEncounter::EncounterObj::EncounterObj(SKSE::SerializationInterface*',
                       'void ActorEncounter::EncounterObj::Save(', 'ActorEncounter::ActorEncounter(SKSE::SerializationInterface*',
                       'void ActorEncounter::Save(', 'void StatisticsData::Save(',
@@ -128,13 +131,13 @@ int main(){
 '''
 if not BASE:
     code += r'''
- uint32_t remaining=static_cast<uint32_t>(v2.bytes.size());ActorStats roundtrip{&v2,2,remaining};
- assert(remaining==0&&v2.offset==v2.bytes.size());
+ span<const byte> remaining{v2.bytes};ActorStats roundtrip{remaining,2};
+ assert(remaining.empty());
  assert(roundtrip._stats[0]==42.5f&&get<float>(roundtrip._custom.at("number"))==123.25f);
  assert(string(get<RE::BSFixedString>(roundtrip._custom.at("text")).data())=="abc");
  SKSE::SerializationInterface v1;a.SaveLegacy(&v1);assert(v1.bytes.size()==expected+12);
- remaining=static_cast<uint32_t>(v1.bytes.size());ActorStats migrated{&v1,1,remaining};
- assert(remaining==0&&v1.offset==v1.bytes.size());
+ remaining=v1.bytes;ActorStats migrated{remaining,1};
+ assert(remaining.empty());
  assert(migrated._stats[0]==42.5f&&get<float>(migrated._custom.at("number"))==123.25f);
  assert(string(get<RE::BSFixedString>(migrated._custom.at("text")).data())=="abc");
  for(uint32_t version:{1u,2u}){
@@ -165,6 +168,27 @@ if not BASE:
   stream.bytes.pop_back();stream.offset=0;data.Load(&stream,version,static_cast<uint32_t>(stream.bytes.size()));
   assert(data._data.empty()); // truncated records do not leave a partially loaded registry
  }
+ // Upstream's v2 type tags are 64-bit, while the deployed fork uses 32-bit.
+ // Loading must keep the next actor aligned even when one FormID does not resolve.
+ SKSE::SerializationInterface upstream;
+ upstream.WriteRecordData(size_t{2});
+ for (uint32_t id : {99u,77u}) {
+    upstream.WriteRecordData(id);
+    for (auto stat : a._stats) upstream.WriteRecordData(stat);
+    upstream.WriteRecordData(size_t{2});
+    stl::write_string(&upstream,string("number"));
+    upstream.WriteRecordData(uint64_t{0});upstream.WriteRecordData(123.25f);
+    stl::write_string(&upstream,string("text"));
+    upstream.WriteRecordData(uint64_t{1});stl::write_string(&upstream,string("abc"));
+ }
+ StatisticsData foreign;foreign._encounters.resize(1);
+ foreign.Load(&upstream,2,static_cast<uint32_t>(upstream.bytes.size()));
+ assert(foreign._encounters.size()==1&&foreign._data.size()==1&&foreign._data.contains(1077));
+ assert(get<float>(foreign._data.at(1077)._custom.at("number"))==123.25f);
+ assert(string(get<RE::BSFixedString>(foreign._data.at(1077)._custom.at("text")).data())=="abc");
+ SKSE::SerializationInterface migratedRecord;foreign.Save(&migratedRecord);
+ StatisticsData reloaded;reloaded.Load(&migratedRecord,2,static_cast<uint32_t>(migratedRecord.bytes.size()));
+ assert(reloaded._data.size()==1&&get<float>(reloaded._data.at(2077)._custom.at("number"))==123.25f);
  // A missing participant affects only its own encounter.
  StatisticsData saved;saved._data.emplace(77,a);
  for (uint32_t first : {10u,99u,20u}) {
@@ -196,17 +220,23 @@ if not BASE:
  // Reject an invalid tag and oversized string before allocating its payload.
  SKSE::SerializationInterface bad;for(size_t n=0;n<ActorStats::Total;++n)bad.WriteRecordData(0.f);
  bad.WriteRecordData(size_t{1});stl::write_string(&bad,string("k"));bad.WriteRecordData(uint32_t{9});
- remaining=static_cast<uint32_t>(bad.bytes.size());bool threw=false;
- try{ActorStats invalid{&bad,2,remaining};}catch(const runtime_error&){threw=true;}assert(threw);
+ remaining=bad.bytes;bool threw=false;
+ try{ActorStats invalid{remaining,2};}catch(const runtime_error&){threw=true;}assert(threw);
  SKSE::SerializationInterface huge;for(size_t n=0;n<ActorStats::Total;++n)huge.WriteRecordData(0.f);
  huge.WriteRecordData(size_t{1});huge.WriteRecordData(size_t(-1));
- remaining=static_cast<uint32_t>(huge.bytes.size());threw=false;
- try{ActorStats invalid{&huge,1,remaining};}catch(const runtime_error&){threw=true;}assert(threw);
+ remaining=huge.bytes;threw=false;
+ try{ActorStats invalid{remaining,1};}catch(const runtime_error&){threw=true;}assert(threw);
 '''
 code += '}\n'
 with tempfile.TemporaryDirectory(prefix='registry-serialization-') as directory:
     source_file, binary = Path(directory) / 'test.cpp', Path(directory) / 'test'
     source_file.write_text(code, encoding='utf-8')
-    subprocess.run([os.environ.get('CXX', 'g++'), '-std=c++23', str(source_file), '-o', str(binary)], check=True)
-    subprocess.run([str(binary)], check=True)
+    compiler = os.environ.get('CXX') or ('cl' if shutil.which('cl') else 'g++')
+    if Path(compiler).stem.lower() == 'cl':
+        binary = binary.with_suffix('.exe')
+        args = ['/nologo', '/EHsc', '/std:c++latest', '/Fe:' + str(binary)]
+    else:
+        args = ['-std=c++23', '-o', str(binary)]
+    subprocess.run([compiler, *args, str(source_file)], cwd=directory, check=True)
+    subprocess.run([str(binary)], cwd=directory, check=True, timeout=15)
 print('PASS: v1/v2 statistics, independent encounter roundtrip and order, unresolved IDs, counters >255, bounded tracking and malformed/truncated records.')

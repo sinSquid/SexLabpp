@@ -1,8 +1,9 @@
 """Exercise the changed PSC functions with the repository's Papyrus stand-ins."""
+import re
 import subprocess
 import sys
 import unittest
-from full_review_papyrus_1111 import Array, NS, ROOT, call
+from full_review_papyrus_1111 import Array, NS, ROOT, call, engine
 
 
 class SceneQueries(unittest.TestCase):
@@ -15,6 +16,27 @@ class SceneQueries(unittest.TestCase):
                 sslActorLibrary=NS(GetSexAll=lambda a: Array(genders[x] for x in a)),
                 IsLesserGender=lambda i,n,f: call('sslThreadLibrary','IsLesserGender',dict(i=i,n=n,abFemaleFirst=f))[0]))
             self.assertEqual(result, list(expected))
+
+    def test_quickstart_preserves_scene_parameters_and_marks_victim(self):
+        # The fixture translator replaces ! as an operator even inside strings.
+        body = engine['body']('SexLabFramework', 'QuickStart').replace('!Aggressive', r'\x21Aggressive')
+        for victim, original, expected in (
+            (None, "", ""), (None, "Other", "Other"),
+            ("actor1", "", "!Aggressive"), ("actor1", "Other", "Other,!Aggressive"),
+        ):
+            result, _ = engine['execute'](body, dict(
+                Actor1='actor1', Actor2='actor2', Actor3=None, Actor4=None, Actor5=None,
+                Victim=victim, Hook='hook', AnimationTags=original,
+                SexLabUtil=NS(MakeActorArray=lambda *actors: Array(a for a in actors if a)),
+                StartScene=lambda actors,tags,marked,asHook:(actors,tags,marked,asHook)))
+            self.assertEqual(result, (['actor1','actor2'],expected,victim,'hook'))
+
+    def test_legacy_interaction_indices_match_native(self):
+        script = (ROOT/'dist/Source/Scripts/SexLabThread.psc').read_text(encoding='utf-8')
+        native = (ROOT/'src/Thread/Interaction/Interaction.h').read_text(encoding='utf-8')
+        for name in ('aFootJob', 'pFootJob', 'aHandJob', 'pHandJob'):
+            value = re.search(rf'(?im)^int Property {name}\s*=\s*(\d+)', script)[1]
+            self.assertEqual(value, re.search(rf'(?m)^\s*{name}\s*=\s*(\d+)', native)[1])
 
     def test_bed_filter_preserves_other_options(self):
         util = NS(RemoveString=lambda a,s: Array(x for x in a if x != s),

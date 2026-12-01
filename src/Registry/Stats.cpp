@@ -7,26 +7,40 @@ namespace Registry::Statistics
 {
     namespace
     {
-        template <class T>
-        T ReadStatisticsValue(SKSE::SerializationInterface* a_intfc, uint32_t& a_remaining)
+        std::vector<std::byte> ReadStatisticsRecord(SKSE::SerializationInterface* a_intfc, uint32_t a_length)
         {
-            T value{};
-            if (sizeof(T) > a_remaining || a_intfc->ReadRecordData(value) != sizeof(T))
+            std::vector<std::byte> record;
+            std::array<std::byte, 16 * 1024> buffer;
+            while (a_length > 0) {
+                const auto count = std::min(a_length, static_cast<uint32_t>(buffer.size()));
+                if (a_intfc->ReadRecordData(buffer.data(), count) != count)
+                    throw std::runtime_error("Truncated statistics record");
+                record.insert(record.end(), buffer.begin(), buffer.begin() + count);
+                a_length -= count;
+            }
+            return record;
+        }
+
+        template <class T>
+        T ReadStatisticsValue(std::span<const std::byte>& a_data)
+        {
+            if (a_data.size() < sizeof(T))
                 throw std::runtime_error("Truncated statistics record");
-            a_remaining -= static_cast<uint32_t>(sizeof(T));
+            T value{};
+            std::memcpy(&value, a_data.data(), sizeof(T));
+            a_data = a_data.subspan(sizeof(T));
             return value;
         }
 
-        std::string ReadStatisticsString(SKSE::SerializationInterface* a_intfc, uint32_t& a_remaining)
+        std::string ReadStatisticsString(std::span<const std::byte>& a_data)
         {
-            const auto size = ReadStatisticsValue<size_t>(a_intfc, a_remaining);
-            if (!size || size > a_remaining)
+            const auto size = ReadStatisticsValue<size_t>(a_data);
+            if (!size || size > a_data.size())
                 throw std::runtime_error("Invalid statistics string length");
-            std::string value(size, '\0');
-            if (a_intfc->ReadRecordData(value.data(), static_cast<uint32_t>(size)) != size || value.back() != '\0')
+            if (a_data[size - 1] != std::byte{0})
                 throw std::runtime_error("Invalid statistics string payload");
-            a_remaining -= static_cast<uint32_t>(size);
-            value.resize(size - 1);
+            std::string value(reinterpret_cast<const char*>(a_data.data()), size - 1);
+            a_data = a_data.subspan(size);
             return value;
         }
     }
@@ -92,16 +106,16 @@ namespace Registry::Statistics
         }
     }
 
-    ActorStats::ActorStats(SKSE::SerializationInterface* a_intfc, uint32_t a_version, uint32_t& a_remaining) :
+    ActorStats::ActorStats(std::span<const std::byte>& a_data, uint32_t a_version, bool a_wideType) :
       _stats(StatisticID::Total), _custom({})
     {
         for (size_t i = 0; i < StatisticID::Total; i++) {
-            _stats[i] = ReadStatisticsValue<float>(a_intfc, a_remaining);
+            _stats[i] = ReadStatisticsValue<float>(a_data);
         }
-        const auto numRegs = ReadStatisticsValue<size_t>(a_intfc, a_remaining);
+        const auto numRegs = ReadStatisticsValue<size_t>(a_data);
         for (size_t i = 0; i < numRegs; i++) {
-            const auto key = ReadStatisticsString(a_intfc, a_remaining);
-            const auto alternative = ReadStatisticsValue<uint32_t>(a_intfc, a_remaining);
+            const auto key = ReadStatisticsString(a_data);
+            const uint64_t alternative = a_wideType ? ReadStatisticsValue<uint64_t>(a_data) : ReadStatisticsValue<uint32_t>(a_data);
             if (alternative == 0) {
                 float obj{};
                 if (a_version == 1) {
@@ -109,14 +123,14 @@ namespace Registry::Statistics
                     // Measured with CommonLib's BSFixedString: 16 bytes, float at offset 0.
                     // Padding is ignored; no serialized pointer is ever dereferenced.
                     static_assert(sizeof(std::variant<float, RE::BSFixedString>) == 16);
-                    const auto legacy = ReadStatisticsValue<std::array<std::byte, 16>>(a_intfc, a_remaining);
+                    const auto legacy = ReadStatisticsValue<std::array<std::byte, 16>>(a_data);
                     std::memcpy(&obj, legacy.data(), sizeof(obj));
                 } else {
-                    obj = ReadStatisticsValue<float>(a_intfc, a_remaining);
+                    obj = ReadStatisticsValue<float>(a_data);
                 }
                 _custom[key] = obj;
             } else if (alternative == 1) {
-                _custom[key] = RE::BSFixedString{ ReadStatisticsString(a_intfc, a_remaining) };
+                _custom[key] = RE::BSFixedString{ ReadStatisticsString(a_data) };
             } else {
                 throw std::runtime_error("Invalid statistics variant tag");
             }
@@ -197,11 +211,11 @@ namespace Registry::Statistics
     ActorEncounter::EncounterObj::EncounterObj(RE::Actor* obj) :
       id(obj->GetFormID()), race(obj), sex(Registry::GetSex(obj)) {}
 
-    ActorEncounter::EncounterObj::EncounterObj(SKSE::SerializationInterface* a_intfc, uint32_t& a_remaining)
+    ActorEncounter::EncounterObj::EncounterObj(SKSE::SerializationInterface* a_intfc, std::span<const std::byte>& a_data)
     {
-        const auto savedID = ReadStatisticsValue<RE::FormID>(a_intfc, a_remaining);
-        race = ReadStatisticsValue<RaceKey::Value>(a_intfc, a_remaining);
-        sex = ReadStatisticsValue<Sex>(a_intfc, a_remaining);
+        const auto savedID = ReadStatisticsValue<RE::FormID>(a_data);
+        race = ReadStatisticsValue<RaceKey::Value>(a_data);
+        sex = ReadStatisticsValue<Sex>(a_data);
         if (!a_intfc->ResolveFormID(savedID, id))
             id = 0;
     }
@@ -218,12 +232,12 @@ namespace Registry::Statistics
         Update(a_type);
     }
 
-    ActorEncounter::ActorEncounter(SKSE::SerializationInterface* a_intfc, uint32_t& a_remaining, bool a_legacyCounts) :
-      npc1(a_intfc, a_remaining), npc2(a_intfc, a_remaining)
+    ActorEncounter::ActorEncounter(SKSE::SerializationInterface* a_intfc, std::span<const std::byte>& a_data, bool a_legacyCounts) :
+      npc1(a_intfc, a_data), npc2(a_intfc, a_data)
     {
-        _lastmet = ReadStatisticsValue<float>(a_intfc, a_remaining);
+        _lastmet = ReadStatisticsValue<float>(a_data);
         for (auto* count : { &_timesmet, &_timesaggressor, &_timesvictim, &_timesdominant, &_timessubmissive }) {
-            *count = a_legacyCounts ? ReadStatisticsValue<uint8_t>(a_intfc, a_remaining) : ReadStatisticsValue<int32_t>(a_intfc, a_remaining);
+            *count = a_legacyCounts ? ReadStatisticsValue<uint8_t>(a_data) : ReadStatisticsValue<int32_t>(a_data);
             if (*count < 0)
                 throw std::runtime_error("Invalid encounter count");
         }
@@ -565,40 +579,57 @@ namespace Registry::Statistics
         const std::unique_lock lock{ _m };
         if (a_version != 1 && a_version != 2)
             return;
-        decltype(_data) loaded;
         try {
-            const auto numRegs = ReadStatisticsValue<size_t>(a_intfc, a_length);
-            for (size_t i = 0; i < numRegs; i++) {
-                auto formID = ReadStatisticsValue<RE::FormID>(a_intfc, a_length);
-                // Consume the complete entry even when its owning plugin is missing.
-                ActorStats stats{ a_intfc, a_version, a_length };
-                if (!a_intfc->ResolveFormID(formID, formID)) {
-                    logger::warn("Error resolving statistics formID ({:X})", formID);
-                    continue;
+            const auto record = ReadStatisticsRecord(a_intfc, a_length);
+            const auto parse = [&](bool a_wideType) {
+                std::span<const std::byte> data{ record };
+                decltype(_data) loaded;
+                std::optional<std::vector<ActorEncounter>> legacyEncounters;
+                const auto count = ReadStatisticsValue<size_t>(data);
+                for (size_t i = 0; i < count; ++i) {
+                    auto formID = ReadStatisticsValue<RE::FormID>(data);
+                    // Consume the complete entry even when its owning plugin is missing.
+                    ActorStats stats{ data, a_version, a_wideType };
+                    if (!a_intfc->ResolveFormID(formID, formID)) {
+                        logger::warn("Error resolving statistics formID ({:X})", formID);
+                        continue;
+                    }
+                    loaded.emplace(formID, std::move(stats));
                 }
-                loaded.emplace(formID, std::move(stats));
-            }
-            // Some v2 fork builds appended encounter history using byte-sized counters.
-            if (a_version == 2 && a_length) {
-                std::vector<ActorEncounter> encounters;
-                const auto count = ReadStatisticsValue<uint64_t>(a_intfc, a_length);
-                for (uint64_t i = 0; i < count; ++i) {
-                    ActorEncounter encounter{ a_intfc, a_length, true };
-                    const auto [first, second] = encounter.GetParticipants();
-                    if (first.id && second.id)
-                        encounters.push_back(std::move(encounter));
+                // Early fork builds appended encounter history to their 32-bit-tag v2 record.
+                if (a_version == 2 && !a_wideType && !data.empty()) {
+                    auto& encounters = legacyEncounters.emplace();
+                    const auto encounterCount = ReadStatisticsValue<uint64_t>(data);
+                    for (uint64_t i = 0; i < encounterCount; ++i) {
+                        ActorEncounter encounter{ a_intfc, data, true };
+                        const auto [first, second] = encounter.GetParticipants();
+                        if (first.id && second.id)
+                            encounters.push_back(std::move(encounter));
+                    }
                 }
-                if (a_length)
-                    throw std::runtime_error("Unexpected trailing v2 encounter data");
-                _encounters.swap(encounters);
-            } else if (a_length) {
-                throw std::runtime_error("Unexpected trailing statistics data");
-            }
+                if (!data.empty())
+                    throw std::runtime_error("Unexpected trailing statistics data");
+                return std::make_pair(std::move(loaded), std::move(legacyEncounters));
+            };
+
+            // Both writers used version 2. Keep the fork format as the default and
+            // retry the entire record with upstream's 64-bit type tags if needed.
+            auto [loaded, legacyEncounters] = [&] {
+                try {
+                    return parse(false);
+                } catch (const std::runtime_error&) {
+                    if (a_version != 2)
+                        throw;
+                    return parse(true);
+                }
+            }();
+            _data.swap(loaded);
+            if (legacyEncounters)
+                _encounters.swap(*legacyEncounters);
         } catch (const std::exception& e) {
             logger::error("Unable to load statistics record version {}: {}", a_version, e.what());
             return;
         }
-        _data.swap(loaded);
         logger::info("Loaded {} statistics", _data.size());
     }
 
@@ -620,14 +651,16 @@ namespace Registry::Statistics
         const std::unique_lock lock{ _m };
         std::vector<ActorEncounter> encounters;
         try {
-            const auto count = ReadStatisticsValue<size_t>(a_intfc, a_length);
+            const auto record = ReadStatisticsRecord(a_intfc, a_length);
+            std::span<const std::byte> data{ record };
+            const auto count = ReadStatisticsValue<size_t>(data);
             for (size_t i = 0; i < count; ++i) {
-                ActorEncounter encounter{ a_intfc, a_length };
+                ActorEncounter encounter{ a_intfc, data };
                 const auto [first, second] = encounter.GetParticipants();
                 if (first.id && second.id)
                     encounters.push_back(std::move(encounter));
             }
-            if (a_length)
+            if (!data.empty())
                 throw std::runtime_error("Unexpected trailing encounter data");
         } catch (const std::exception& e) {
             logger::error("Unable to load encounter history: {}", e.what());
