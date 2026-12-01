@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Papyrus/sslLibrary/Serialize.h"
+#include "Papyrus/sslLibrary/sslActorLibrary.h"
 #include "Registry/Stats.h"
 #include "Thread/Collision/CollisionHandler.h"
 #include "Thread/Thread.h"
@@ -31,7 +32,8 @@ namespace Serialization
 
             _Statistics = 'stcs',
             _Encounters = 'enct',
-            _Tracking = 'trcn'
+            _Tracking = 'trcn',
+            _FxMutations = 'fxlk'
         };
 
         static void SaveCallback(SKSE::SerializationInterface* a_intfc)
@@ -46,6 +48,7 @@ namespace Serialization
             SAVE(_Statistics, _StatisticsVersion, Registry::Statistics::StatisticsData::GetSingleton()->Save(a_intfc))
             SAVE(_Encounters, _Version, Registry::Statistics::StatisticsData::GetSingleton()->SaveEncounters(a_intfc))
             SAVE(_Tracking, _Version, Papyrus::Tracking::GetSingleton()->Save(a_intfc))
+            SAVE(_FxMutations, _Version, Papyrus::ActorLibrary::SaveFxMutations(a_intfc))
 
 #undef SAVE
         }
@@ -76,6 +79,13 @@ namespace Serialization
                         logger::warn("Unsupported tracking record version: {}", version);
                     }
                     break;
+                case _FxMutations:
+                    if (version == _Version) {
+                        Papyrus::ActorLibrary::LoadFxMutations(a_intfc, length);
+                    } else {
+                        logger::warn("Unsupported FX mutation record version: {}", version);
+                    }
+                    break;
                 default:
                     break;
                 }
@@ -86,6 +96,7 @@ namespace Serialization
 
         static void RevertCallback(SKSE::SerializationInterface* a_intfc)
         {
+            Papyrus::ActorLibrary::ClearFxMutations();
             Thread::Instance::DiscardPlayerWeaponControl();
             Thread::Collision::CollisionHandler::Clear();
             Registry::Statistics::StatisticsData::GetSingleton()->Revert(a_intfc);

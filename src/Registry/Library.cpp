@@ -576,15 +576,21 @@ namespace Registry
         return candidates;
     }
 
-    RE::BSFixedString Library::PickRandomFxSet(RE::Actor* a_actor, FxType a_type) const
+    const Library::FxProfile* Library::PickRandomFxProfile(RE::Actor* a_actor, FxType a_type) const
     {
         const auto candidates = GetFxConfigs(a_actor, a_type);
         if (candidates.empty()) {
-            return "";
+            return nullptr;
         }
         const auto config = candidates[Random::draw<size_t>(0, candidates.size() - 1)];
         const auto& profiles = config->profiles[static_cast<size_t>(a_type)];
-        return profiles[Random::draw<size_t>(0, profiles.size() - 1)].path;
+        return &profiles[Random::draw<size_t>(0, profiles.size() - 1)];
+    }
+
+    RE::BSFixedString Library::PickRandomFxSet(RE::Actor* a_actor, FxType a_type) const
+    {
+        const auto* profile = PickRandomFxProfile(a_actor, a_type);
+        return profile ? profile->path : RE::BSFixedString{};
     }
 
     uint8_t Library::GetFxCount(FxType a_type, RE::BSFixedString a_set) const

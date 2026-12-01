@@ -126,6 +126,7 @@ namespace Registry
         bool MarkExpressionEdited(RE::BSFixedString a_id);
 
       public:
+        const FxProfile* PickRandomFxProfile(RE::Actor* a_actor, FxType a_type) const;
         RE::BSFixedString PickRandomFxSet(RE::Actor* a_actor, FxType a_type) const;
         uint8_t GetFxCount(FxType a_type, RE::BSFixedString a_set) const;
         REX::EnumSet<FxArea> GetFxAreas(RE::Actor* a_actor, FxType a_type, RE::BSFixedString a_set) const;

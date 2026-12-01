@@ -117,6 +117,35 @@ namespace Thread::Collision
         // replacement controller/body/driver during restoration.
         std::unordered_map<RE::FormID, PhysicsState> physicsStates;
 
+        void RestoreCapturedController(const PhysicsState& a_state)
+        {
+            auto* controller = a_state.controller.get();
+            if (!controller)
+                return;
+
+            // Only undo bits owned by this module; other flags may have changed.
+            controller->flags = static_cast<RE::CHARACTER_FLAGS>(
+                (controller->flags.underlying() & ~kOwnedControllerFlags) | (a_state.flags & kOwnedControllerFlags));
+            if (controller->context.currentState == RE::hkpCharacterStateType::kSwimming)
+                controller->context.currentState = a_state.characterState;
+            if (controller->pitchAngle == 0.0f)
+                controller->pitchAngle = a_state.pitchAngle;
+            if (controller->rollAngle == 0.0f)
+                controller->rollAngle = a_state.rollAngle;
+            if (controller->calculatePitchTimer == 55.0f)
+                controller->calculatePitchTimer = a_state.calculatePitchTimer;
+        }
+
+        void RestoreCapturedBody(const PhysicsState& a_state)
+        {
+            if (auto* body = a_state.rigidBody.get()) {
+                if (body->motion.inertiaAndMassInv.quad.m128_f32[3] == 0.0f)
+                    body->motion.SetMassInv(a_state.massInverse);
+                if (static_cast<float>(body->motion.gravityFactor) == 0.0f)
+                    body->motion.gravityFactor = a_state.gravityFactor;
+            }
+        }
+
     }
 
     template <class T>
@@ -163,10 +192,9 @@ namespace Thread::Collision
     {
         const std::unique_lock lock{ _mutex };
         for (const auto id : _cache) {
-            if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+            if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(id))
                 SetFootIKEnabled(actor, true);
-                RestoreRigidBodyPhysics(actor);
-            }
+            RestoreRigidBodyPhysics(id);
         }
         _cache.clear();
         physicsStates.clear();
@@ -219,6 +247,9 @@ namespace Thread::Collision
 
         auto& state = physicsStates.try_emplace(a_actor->GetFormID()).first->second;
         if (state.controller.get() != controller) {
+            // The original may be reattached later. Restore it before recapturing.
+            RestoreCapturedController(state);
+            RestoreCapturedBody(state);
             state.controller = RE::NiPointer<RE::bhkCharacterController>{ controller };
             state.flags = controller->flags.underlying();
             state.characterState = controller->context.currentState;
@@ -228,10 +259,13 @@ namespace Thread::Collision
             state.rigidBody.reset();
         }
         auto* body = GetControllerRigidBody(controller);
-        if (body && state.rigidBody.get() != body) {
+        if (state.rigidBody.get() != body) {
+            RestoreCapturedBody(state);
             state.rigidBody = RE::hkRefPtr<RE::hkpRigidBody>{ body };
-            state.massInverse = body->motion.inertiaAndMassInv.quad.m128_f32[3];
-            state.gravityFactor = body->motion.gravityFactor;
+            if (body) {
+                state.massInverse = body->motion.inertiaAndMassInv.quad.m128_f32[3];
+                state.gravityFactor = body->motion.gravityFactor;
+            }
         }
 
         controller->flags.set(RE::CHARACTER_FLAGS::kNotPushablePermanent);
@@ -243,47 +277,27 @@ namespace Thread::Collision
         }
     }
 
-    void CollisionHandler::ApplyControllerLock(RE::Actor* a_actor)
+    bool CollisionHandler::ApplyControllerLock(RE::Actor* a_actor)
     {
-        if (auto* process = a_actor->GetMiddleHighProcess()) {
-            if (auto* controller = process->charController.get()) {
-                // Snapshot a replacement before applying any flags or physics changes.
-                DisableRigidBodyPhysics(a_actor);
-                ConfigureControllerForNoCollision(controller);
-            }
-        }
-    }
-
-    void CollisionHandler::RestoreRigidBodyPhysics(RE::Actor* a_actor)
-    {
-        const auto where = physicsStates.find(a_actor->GetFormID());
-        if (where == physicsStates.end())
-            return;
-        const auto& state = where->second;
         auto* process = a_actor->GetMiddleHighProcess();
         auto* controller = process ? process->charController.get() : nullptr;
-        if (!controller || state.controller.get() != controller)
+        if (!controller)
+            return false;
+        // Snapshot a replacement before applying any flags or physics changes.
+        DisableRigidBodyPhysics(a_actor);
+        ConfigureControllerForNoCollision(controller);
+        return true;
+    }
+
+    void CollisionHandler::RestoreRigidBodyPhysics(RE::FormID a_actor)
+    {
+        const auto where = physicsStates.find(a_actor);
+        if (where == physicsStates.end())
             return;
-
-        // Only undo bits owned by this module; other flags may have changed.
-        controller->flags = static_cast<RE::CHARACTER_FLAGS>(
-            (controller->flags.underlying() & ~kOwnedControllerFlags) | (state.flags & kOwnedControllerFlags));
-        if (controller->context.currentState == RE::hkpCharacterStateType::kSwimming)
-            controller->context.currentState = state.characterState;
-        if (controller->pitchAngle == 0.0f)
-            controller->pitchAngle = state.pitchAngle;
-        if (controller->rollAngle == 0.0f)
-            controller->rollAngle = state.rollAngle;
-        if (controller->calculatePitchTimer == 55.0f)
-            controller->calculatePitchTimer = state.calculatePitchTimer;
-
-        auto* body = GetControllerRigidBody(controller);
-        if (body && state.rigidBody.get() == body) {
-            if (body->motion.inertiaAndMassInv.quad.m128_f32[3] == 0.0f)
-                body->motion.SetMassInv(state.massInverse);
-            if (static_cast<float>(body->motion.gravityFactor) == 0.0f)
-                body->motion.gravityFactor = state.gravityFactor;
-        }
+        // Restore only the exact controller and body we modified, including
+        // a retained resource the actor no longer points to at scene end.
+        RestoreCapturedController(where->second);
+        RestoreCapturedBody(where->second);
     }
 
     void CollisionHandler::SetFootIKEnabled(RE::Actor* a_actor, bool a_enabled)
@@ -328,10 +342,8 @@ namespace Thread::Collision
     {
         if (a_actor) {
             std::unique_lock lock{ _mutex };
-            if (std::ranges::contains(_cache, a_actor->GetFormID())) {
-                ApplyControllerLock(a_actor);
+            if (std::ranges::contains(_cache, a_actor->GetFormID()) && ApplyControllerLock(a_actor))
                 return;
-            }
         }
         _originalApplyMovementDelta(a_actor, a_delta);
     }
@@ -397,11 +409,9 @@ namespace Thread::Collision
             return;
         }
 
-        auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actor);
-        if (actor) {
+        if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actor))
             SetFootIKEnabled(actor, true);
-            RestoreRigidBodyPhysics(actor);
-        }
+        RestoreRigidBodyPhysics(a_actor);
         physicsStates.erase(a_actor);
     }
 }

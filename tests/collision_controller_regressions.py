@@ -29,7 +29,10 @@ def function(signature):
 
 
 code = r'''
+#include <algorithm>
 #include <cassert>
+#include <mutex>
+#include <vector>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -83,6 +86,7 @@ struct bhkCharRigidBodyController:bhkCharacterController {
 struct bhkCharProxyController:bhkCharacterController {};
 struct Process { Pointer<bhkCharacterController> charController; };
 struct Actor { FormID id; Process* process; Process* GetMiddleHighProcess(){return process;} FormID GetFormID(){return id;} };
+struct TESForm { template<class T> static T* LookupByID(FormID){return nullptr;} };
 }
 template<class T,class U>T skyrim_cast(U* p){return dynamic_cast<T>(p);}
 struct PhysicsState {
@@ -98,15 +102,117 @@ void ZeroVector4(RE::Vector& v){v={};}
 struct CollisionHandler {
  static void DisableRigidBodyPhysics(RE::Actor*);
  static void RestoreRigidBodyPhysics(RE::Actor*);
+ static void RestoreRigidBodyPhysics(RE::FormID);
+ static void Clear();
+ static void RemoveActor(RE::FormID);
+ static void SetFootIKEnabled(RE::Actor*,bool) {}
+ static bool ApplyControllerLock(RE::Actor*);
+ static void Hook_ApplyMovementDelta(RE::Actor*,float);
+ static inline std::vector<RE::FormID> _cache;
+ static inline std::mutex _mutex;
+ static inline int moved = 0;
+ static inline auto _originalApplyMovementDelta = [](RE::Actor*,float) { ++moved; };
+ static void ConfigureControllerForNoCollision(RE::bhkCharacterController*) {}
 };
 '''
 if 'RE::hkpRigidBody* GetControllerRigidBody(' in source:
     code += function('RE::hkpRigidBody* GetControllerRigidBody(')
+if 'void RestoreCapturedController(' in source:
+    code += function('void RestoreCapturedController(')
+    code += function('void RestoreCapturedBody(')
 code += function('void CollisionHandler::DisableRigidBodyPhysics(')
 code += function('void CollisionHandler::RestoreRigidBodyPhysics(')
+if 'void CollisionHandler::RestoreRigidBodyPhysics(RE::FormID' in source:
+    code += 'void restorePhysics(RE::Actor* actor) { CollisionHandler::RestoreRigidBodyPhysics(actor->GetFormID()); }'
+else:
+    code += 'void restorePhysics(RE::Actor* actor) { CollisionHandler::RestoreRigidBodyPhysics(actor); }'
+if not args.baseline_ref:
+    code += function('void CollisionHandler::Clear(')
+    code += function('void CollisionHandler::RemoveActor(')
+    code += function('bool CollisionHandler::ApplyControllerLock(')
+    code += function('void CollisionHandler::Hook_ApplyMovementDelta(')
+    code += r'''
+void testReattachRestoresCapturedResources() {
+  RE::hkpRigidBody originalBody, replacementBody;
+  originalBody.motion.inertiaAndMassInv.quad.m128_f32[3]=.02f;
+  replacementBody.motion.inertiaAndMassInv.quad.m128_f32[3]=.08f;
+  RE::hkpCharacterRigidBody originalWrapper,replacementWrapper;
+  originalWrapper.character=&originalBody;
+  replacementWrapper.character=&replacementBody;
+  RE::bhkCharRigidBodyController originalController,replacementController;
+  originalController.charRigidBody.referencedObject=RE::Pointer<RE::hkReferencedObject>{&originalWrapper};
+  replacementController.charRigidBody.referencedObject=RE::Pointer<RE::hkReferencedObject>{&replacementWrapper};
+  RE::Process process{RE::Pointer<RE::bhkCharacterController>{&originalController}};
+  RE::Actor actor{888,&process};
+  CollisionHandler::DisableRigidBodyPhysics(&actor);
+  process.charController=RE::Pointer<RE::bhkCharacterController>{&replacementController};
+  CollisionHandler::DisableRigidBodyPhysics(&actor);
+  assert(originalController.flags.underlying()==2);
+  assert(originalBody.motion.inertiaAndMassInv.quad.m128_f32[3]==.02f && originalBody.motion.gravityFactor==.3f);
+  process.charController=RE::Pointer<RE::bhkCharacterController>{&originalController};
+  CollisionHandler::DisableRigidBodyPhysics(&actor);
+  assert(replacementController.flags.underlying()==2);
+  assert(replacementBody.motion.inertiaAndMassInv.quad.m128_f32[3]==.08f && replacementBody.motion.gravityFactor==.3f);
+
+  originalWrapper.character=nullptr;
+  CollisionHandler::DisableRigidBodyPhysics(&actor);
+  assert(originalBody.motion.inertiaAndMassInv.quad.m128_f32[3]==.02f && originalBody.motion.gravityFactor==.3f);
+  originalWrapper.character=&replacementBody;
+  CollisionHandler::DisableRigidBodyPhysics(&actor);
+  originalWrapper.character=&originalBody;
+  CollisionHandler::DisableRigidBodyPhysics(&actor);
+  assert(replacementBody.motion.inertiaAndMassInv.quad.m128_f32[3]==.08f && replacementBody.motion.gravityFactor==.3f);
+
+  process.charController.reset();
+  restorePhysics(&actor);
+  assert(originalController.flags.underlying()==2);
+  assert(originalBody.motion.inertiaAndMassInv.quad.m128_f32[3]==.02f && originalBody.motion.gravityFactor==.3f);
+  physicsStates.erase(actor.id);
+}
+void testUnresolvedActorCleanup() {
+  // Keep the captured resources alive independently of the actor lookup.
+  for (bool clear : {false,true}) {
+    RE::hkpRigidBody body;
+    body.motion.inertiaAndMassInv.quad.m128_f32[3]=.03f;
+    RE::hkpCharacterRigidBody wrapper;
+    wrapper.character=&body;
+    RE::bhkCharRigidBodyController orphan;
+    orphan.charRigidBody.referencedObject=RE::Pointer<RE::hkReferencedObject>{&wrapper};
+    RE::Process process{RE::Pointer<RE::bhkCharacterController>{&orphan}};
+    RE::Actor actor{756,&process};
+    CollisionHandler::_cache={actor.id};
+    CollisionHandler::DisableRigidBodyPhysics(&actor);
+    if (clear) CollisionHandler::Clear();
+    else CollisionHandler::RemoveActor(actor.id);
+    assert(orphan.flags.underlying()==2);
+    assert(body.motion.inertiaAndMassInv.quad.m128_f32[3]==.03f && body.motion.gravityFactor==.3f);
+    assert(!physicsStates.contains(actor.id));
+  }
+}
+void testMovementFallback() {
+  RE::Actor actor{23,nullptr};
+  CollisionHandler::_cache = {actor.id};
+  CollisionHandler::Hook_ApplyMovementDelta(&actor, 1.0f);
+  assert(CollisionHandler::moved==1);
+  RE::Process process{};
+  actor.process=&process;
+  CollisionHandler::Hook_ApplyMovementDelta(&actor, 1.0f);
+  assert(CollisionHandler::moved==2);
+  RE::bhkCharProxyController proxy;
+  process.charController=RE::Pointer<RE::bhkCharacterController>{&proxy};
+  CollisionHandler::Hook_ApplyMovementDelta(&actor, 1.0f);
+  assert(CollisionHandler::moved==2 && proxy.flags.underlying()==1);
+}
+'''
+else:
+    code += 'void testMovementFallback() {}\nvoid testReattachRestoresCapturedResources() {}\nvoid testUnresolvedActorCleanup() {}'
+
 code += r'''
 int main(){
  try {
+  testMovementFallback();
+  testReattachRestoresCapturedResources();
+  testUnresolvedActorCleanup();
   RE::hkpRigidBody phantom;
   phantom.motion.valid=false;
   RE::bhkCharProxyController proxy;
@@ -114,14 +220,14 @@ int main(){
   RE::Process process{RE::Pointer<RE::bhkCharacterController>{&proxy}};
   RE::Actor actor{14,&process};
   CollisionHandler::DisableRigidBodyPhysics(&actor);
-  CollisionHandler::RestoreRigidBodyPhysics(&actor);
+  restorePhysics(&actor);
   assert(proxy.genericCalls==0); // A proxy must never enter the generic rigid-body route.
   assert(proxy.flags.underlying()==2);
   assert(phantom.motion.gravityFactor==.3f);
   RE::bhkCharRigidBodyController rigid;
   process.charController=RE::Pointer<RE::bhkCharacterController>{&rigid};
   CollisionHandler::DisableRigidBodyPhysics(&actor); // Missing Havok wrapper.
-  CollisionHandler::RestoreRigidBodyPhysics(&actor);
+  restorePhysics(&actor);
   RE::hkpCharacterRigidBody wrapper;
   rigid.charRigidBody.referencedObject=RE::Pointer<RE::hkReferencedObject>{&wrapper};
   CollisionHandler::DisableRigidBodyPhysics(&actor); // Missing character body.
@@ -132,35 +238,35 @@ int main(){
   CollisionHandler::DisableRigidBodyPhysics(&actor); // Keep the pristine snapshot.
   assert(body.motion.inertiaAndMassInv.quad.m128_f32[3]==0);
   assert(body.motion.gravityFactor==0);
-  CollisionHandler::RestoreRigidBodyPhysics(&actor);
+  restorePhysics(&actor);
   assert(body.motion.inertiaAndMassInv.quad.m128_f32[3]==.02f);
   assert(body.motion.gravityFactor==.3f);
   body.motion.inertiaAndMassInv.quad.m128_f32[3]=.04f;
   body.motion.gravityFactor=.6f;
-  CollisionHandler::RestoreRigidBodyPhysics(&actor); // Keep another owner's edits.
+  restorePhysics(&actor); // Keep another owner's edits.
   assert(body.motion.inertiaAndMassInv.quad.m128_f32[3]==.04f && body.motion.gravityFactor==.6f);
   RE::hkpRigidBody replacement;
   replacement.motion.inertiaAndMassInv.quad.m128_f32[3]=.08f;
   wrapper.character=&replacement;
-  CollisionHandler::RestoreRigidBodyPhysics(&actor); // Never restore into a replacement body.
+  restorePhysics(&actor); // Never restore into a replacement body.
   assert(replacement.motion.inertiaAndMassInv.quad.m128_f32[3]==.08f);
   process.charController=RE::Pointer<RE::bhkCharacterController>{&proxy};
-  CollisionHandler::RestoreRigidBodyPhysics(&actor); // Or into a replacement controller.
+  restorePhysics(&actor); // Or into a replacement controller.
   process.charController.reset();
   CollisionHandler::DisableRigidBodyPhysics(&actor);
-  CollisionHandler::RestoreRigidBodyPhysics(&actor);
+  restorePhysics(&actor);
   actor.process=nullptr;
   CollisionHandler::DisableRigidBodyPhysics(&actor);
-  CollisionHandler::RestoreRigidBodyPhysics(&actor);
+  restorePhysics(&actor);
   assert(rigid.genericCalls==0 && proxy.genericCalls==0);
-  std::cout<<"PASS: proxy, rigid body, missing body, repeated disable, replacement and restore ownership\n";
+  std::cout<<"PASS: proxy, rigid body, missing body, repeated disable, replacement, reattachment, unresolved actors and restore ownership\n";
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
 '''
 with tempfile.TemporaryDirectory(prefix='collision-controller-') as tmp:
     cpp, exe = Path(tmp) / 'collision.cpp', Path(tmp) / 'collision.exe'
     cpp.write_text(code, encoding='utf-8')
-    result = subprocess.run([os.environ.get('CXX', 'cl'), '/nologo', '/std:c++20', '/EHsc', '/W4', '/WX', str(cpp), '/Fe:' + str(exe)],
+    result = subprocess.run([os.environ.get('CXX', 'cl'), '/nologo', '/std:c++latest', '/EHsc', '/W4', '/WX', str(cpp), '/Fe:' + str(exe)],
                             cwd=tmp, capture_output=True, text=True)
     if result.returncode:
         print(result.stdout + result.stderr)

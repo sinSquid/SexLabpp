@@ -8,11 +8,31 @@ ScriptName sslActorLibrary extends sslSystemLibrary
 ; ------------------------------------------------------- ;
 
 String Property ACTIVE_SET_PREFIX = "SexLabActiveSet" AutoReadOnly Hidden
+String Property ACTIVE_AREAS_PREFIX Hidden
+	String Function Get()
+		return "SexLabActiveFxAreas"
+	EndFunction
+EndProperty
 String Property ACTIVE_LAYER_PREFIX = "SexLabActiveLayer" AutoReadOnly Hidden
 String Property LAST_APPLIED_TIME_PREFIX = "SexLabLastAppliedTime" AutoReadOnly Hidden
 ; Seconds the current layer of a type has been on the actor, added up by sslActorCumEffect from the game time
 ; that passed. The time stamp above is no longer written, only cleared
 String Property APPLIED_SECONDS_PREFIX = "SexLabAppliedSeconds" AutoReadOnly Hidden
+String Property APPLIED_GAME_TIME_PREFIX Hidden
+	String Function Get()
+		return "SexLabAppliedGameTime"
+	EndFunction
+EndProperty
+String Property LAST_COUNTED_GAME_TIME_PREFIX Hidden
+	String Function Get()
+		return "SexLabLastCountedGameTime"
+	EndFunction
+EndProperty
+String Property APPLIED_NODES_PREFIX Hidden
+	String Function Get()
+		return "SexLabAppliedNodes"
+	EndFunction
+EndProperty
 String Property LAST_APPLIED_TEXTURE_PREFIX = "SexLabLastAppliedTexture" AutoReadOnly Hidden
 String Property APPLIED_TEXTURE_LIST = "SexLabAppliedTextureList" AutoReadOnly Hidden
 
@@ -32,14 +52,34 @@ Spell property CumVaginalSpell Auto
 Spell property CumOralSpell Auto
 Spell property CumAnalSpell Auto
 
-Function AddCumFx(Actor akActor, int aiType)
-	If (!akActor.HasSpell(abCumFX))
-		akActor.AddSpell(abCumFX)
+int Function TryBeginFxMutation(Actor akActor) native global
+Function EndFxMutation(Actor akActor, int aiToken) native global
+
+int Function WaitForFxMutation(Actor akActor)
+	If (!akActor)
+		return 0
 	EndIf
+	int token = TryBeginFxMutation(akActor)
+	While (token == 0 && akActor)
+		Utility.WaitMenuMode(0.05)
+		token = TryBeginFxMutation(akActor)
+	EndWhile
+	return token
+EndFunction
+
+Function AddCumFx(Actor akActor, int aiType)
+	int token = WaitForFxMutation(akActor)
+	If (token != 0)
+		AddCumFxLocked(akActor, aiType)
+		EndFxMutation(akActor, token)
+	EndIf
+EndFunction
+
+Function AddCumFxLocked(Actor akActor, int aiType)
 	If (aiType == FX_ALL)
 		int addFxType = 0
 		while (addFxType < MAX_FX_TYPES)
-			AddCumFx(akActor, addFxType)
+			AddCumFxLocked(akActor, addFxType)
 			addFxType += 1
 		EndWhile
 		return
@@ -51,7 +91,10 @@ Function AddCumFx(Actor akActor, int aiType)
 		ElseIf (aiType == FX_ANAL)
 			akActor.AddSpell(CumAnalSpell)
 		EndIf
-		BeginOverlay(akActor, aiType)
+		BeginOverlayLocked(akActor, aiType)
+		If (StorageUtil.IntListCount(akActor, APPLIED_TEXTURE_LIST) > 0 && !akActor.HasSpell(abCumFX))
+			akActor.AddSpell(abCumFX)
+		EndIf
 	EndIf
 	int handle = ModEvent.Create("SexLabApplyCum")
 	ModEvent.PushForm(handle, akActor)
@@ -60,26 +103,29 @@ Function AddCumFx(Actor akActor, int aiType)
 EndFunction
 
 Function RemoveCumFx(Actor akTarget, int aiType)
+	int token = WaitForFxMutation(akTarget)
+	If (token != 0)
+		RemoveCumFxLocked(akTarget, aiType)
+		EndFxMutation(akTarget, token)
+	EndIf
+EndFunction
+
+; Caller owns the actor's overlay mutation token.
+Function RemoveCumFxLocked(Actor akTarget, int aiType)
 	If (aiType == FX_ALL)
 		bool nothingListed = StorageUtil.IntListCount(akTarget, APPLIED_TEXTURE_LIST) == 0
 		int removeFxType = 0
 		While (removeFxType < MAX_FX_TYPES)
-			RemoveCumFx(akTarget, removeFxType)
+			RemoveCumFxLocked(akTarget, removeFxType)
 			removeFxType += 1
 		EndWhile
-		If (nothingListed)
-			; no type was listed, so the loop above removed nothing: still clear stray layers
+		If (nothingListed && StorageUtil.IntListCount(akTarget, APPLIED_TEXTURE_LIST) == 0)
+			akTarget.RemoveSpell(abCumFX)
 			RemoveStrayOverlays(akTarget)
 		EndIf
 		return
 	EndIf
-	int removed = StorageUtil.IntListRemove(akTarget, APPLIED_TEXTURE_LIST, aiType)
-	If (removed == 0)
-		return
-	EndIf
-	Bool isFemale = akTarget.GetLeveledActorBase().GetSex() == 1
-	String LastEffect = StorageUtil.GetStringValue(akTarget, LAST_APPLIED_TEXTURE_PREFIX + aiType)
-	RemovePartOverlay(akTarget, isFemale, LastEffect)
+	; Marker abilities may be present even when no cosmetic overlay fit.
 	If (aiType == FX_VAGINAL)
 		akTarget.RemoveSpell(CumVaginalSpell)
 	ElseIf (aiType == FX_ORAL)
@@ -87,10 +133,22 @@ Function RemoveCumFx(Actor akTarget, int aiType)
 	ElseIf (aiType == FX_ANAL)
 		akTarget.RemoveSpell(CumAnalSpell)
 	EndIf
+	int removed = StorageUtil.IntListRemove(akTarget, APPLIED_TEXTURE_LIST, aiType)
+	If (removed == 0)
+		return
+	EndIf
+	Bool isFemale = akTarget.GetLeveledActorBase().GetSex() == 1
+	String LastEffect = StorageUtil.GetStringValue(akTarget, LAST_APPLIED_TEXTURE_PREFIX + aiType)
+	String[] nodes = StorageUtil.StringListToArray(akTarget, APPLIED_NODES_PREFIX + aiType)
+	ClearFxLayer(akTarget, isFemale, aiType, LastEffect, nodes)
+	StorageUtil.StringListClear(akTarget, APPLIED_NODES_PREFIX + aiType)
+	StorageUtil.StringListClear(akTarget, ACTIVE_AREAS_PREFIX + aiType)
 	StorageUtil.UnsetStringValue(akTarget, ACTIVE_SET_PREFIX + aiType)
 	StorageUtil.UnsetIntValue(akTarget, ACTIVE_LAYER_PREFIX + aiType)
 	StorageUtil.UnsetFloatValue(akTarget, LAST_APPLIED_TIME_PREFIX + aiType)
 	StorageUtil.UnsetFloatValue(akTarget, APPLIED_SECONDS_PREFIX + aiType)
+	StorageUtil.UnsetFloatValue(akTarget, APPLIED_GAME_TIME_PREFIX + aiType)
+	StorageUtil.UnsetFloatValue(akTarget, LAST_COUNTED_GAME_TIME_PREFIX + aiType)
 	StorageUtil.UnsetStringValue(akTarget, LAST_APPLIED_TEXTURE_PREFIX + aiType)
 	If (StorageUtil.IntListCount(akTarget, APPLIED_TEXTURE_LIST) == 0)
 		akTarget.RemoveSpell(abCumFX)
@@ -297,6 +355,8 @@ EndFunction
 Form[] Function UnequipSlots(Actor akActor, int aiSlots) native global
 
 String Function PickRandomFxSet(Actor akActor, int aiType) native global
+; The selected path followed by the areas from that same config entry.
+String[] Function PickFxSetWithAreas(Actor akActor, int aiType) native global
 int Function GetFxSetCount(int asType, String asSet) native global
 ; Overlay areas ("Face", "Body", "Hands", "Feet") the set is drawn on, from the "areas" of its config entry
 String[] Function GetFxSetAreas(Actor akActor, int aiType, String asSet) native global
@@ -330,15 +390,26 @@ Form[] Function StripActorImpl(Actor akActor, int aiSlots, bool abStripWeapons =
 EndFunction
 
 Function BeginOverlay(Actor akTarget, int aiType)
+	int token = WaitForFxMutation(akTarget)
+	If (token != 0)
+		BeginOverlayLocked(akTarget, aiType)
+		EndFxMutation(akTarget, token)
+	EndIf
+EndFunction
+
+Function BeginOverlayLocked(Actor akTarget, int aiType)
 	bool isFemale = akTarget.GetLeveledActorBase().GetSex() as Bool
 	String set = StorageUtil.GetStringValue(akTarget, ACTIVE_SET_PREFIX + aiType, "")
-	If (set == "")
-		set = PickRandomFxSet(akTarget, aiType)
-		If (set == "")
+	bool newSet = set == ""
+	String[] parts
+	If (newSet)
+		String[] profile = PickFxSetWithAreas(akTarget, aiType)
+		If (profile.Length < 2)
 			Log(akTarget + ": No cum fx set found for type " + aiType)
 			return
 		EndIf
-		StorageUtil.SetStringValue(akTarget, ACTIVE_SET_PREFIX + aiType, set)
+		set = profile[0]
+		parts = PapyrusUtil.SliceStringArray(profile, 1)
 		Log(akTarget + ": Selecting cum fx set; Random " + aiType + " set " + set + " selected for " + akTarget.GetBaseObject().GetName())
 	Else
 		Log(akTarget + ": Selecting cum fx set; Using " + aiType + " set " + set + " for " + akTarget.GetBaseObject().GetName())
@@ -349,28 +420,123 @@ Function BeginOverlay(Actor akTarget, int aiType)
 		return
 	EndIf
 	int layer = currentLayer + 1
-	StorageUtil.SetIntValue(akTarget, ACTIVE_LAYER_PREFIX + aiType, layer)
 	String lastEffect = StorageUtil.GetStringValue(akTarget, LAST_APPLIED_TEXTURE_PREFIX + aiType)
 	String texturePath = "SexLab/CumFx/" + set + "/" + layer + ".dds"
 	String normalTexture = StringUtil.Substring(texturePath, 0, StringUtil.GetLength(texturePath) - 4) + "_n.dds"
 	If (!MiscUtil.FileExists("Data\\Textures\\" + normalTexture))
 		normalTexture = ""
 	EndIf
-	StorageUtil.SetStringValue(akTarget, LAST_APPLIED_TEXTURE_PREFIX + aiType, texturePath)
-	StorageUtil.SetFloatValue(akTarget, APPLIED_SECONDS_PREFIX + aiType, 0.0)
-	StorageUtil.IntListAdd(akTarget, APPLIED_TEXTURE_LIST, aiType, false)
-	String[] parts = GetFxSetAreas(akTarget, aiType, set)
+	String[] oldNodes = StorageUtil.StringListToArray(akTarget, APPLIED_NODES_PREFIX + aiType)
+	If (!newSet)
+		parts = StorageUtil.StringListToArray(akTarget, ACTIVE_AREAS_PREFIX + aiType)
+		If (parts.Length == 0)
+			; Old saves track only the path.
+			parts = GetFxSetAreas(akTarget, aiType, set)
+		EndIf
+	EndIf
+	String[] newNodes = Utility.CreateStringArray(parts.Length)
+	bool applied = false
 	int i = 0
 	While (i < parts.Length)
 		String part = parts[i]
-		Int slot = GetEmptySlot(akTarget, isFemale, part, lastEffect)
+		Int slot = GetFxOverlaySlot(akTarget, isFemale, aiType, part, lastEffect, oldNodes)
 		If slot != -1
 			ApplyOverlay(akTarget, isFemale, part, slot, texturePath, normalTexture)
+			newNodes[i] = part + " [ovl" + slot + "]"
+			applied = true
 		Else
 			Log(akTarget + ": Error applying overlay to area: " + part)
 		EndIf
 		i += 1
 	EndWhile
+	If (!applied)
+		return
+	EndIf
+	; Reused slots now carry the new texture, so this clears only leftover old nodes.
+	If (lastEffect != texturePath)
+		ClearFxLayer(akTarget, isFemale, aiType, lastEffect, oldNodes)
+	EndIf
+	If (newSet)
+		StorageUtil.SetStringValue(akTarget, ACTIVE_SET_PREFIX + aiType, set)
+		StorageUtil.StringListCopy(akTarget, ACTIVE_AREAS_PREFIX + aiType, parts)
+	EndIf
+	StorageUtil.StringListCopy(akTarget, APPLIED_NODES_PREFIX + aiType, PapyrusUtil.ClearEmpty(newNodes))
+	StorageUtil.SetIntValue(akTarget, ACTIVE_LAYER_PREFIX + aiType, layer)
+	StorageUtil.SetStringValue(akTarget, LAST_APPLIED_TEXTURE_PREFIX + aiType, texturePath)
+	float appliedAt = Utility.GetCurrentGameTime()
+	StorageUtil.SetFloatValue(akTarget, APPLIED_GAME_TIME_PREFIX + aiType, appliedAt)
+	StorageUtil.SetFloatValue(akTarget, LAST_COUNTED_GAME_TIME_PREFIX + aiType, appliedAt)
+	StorageUtil.SetFloatValue(akTarget, APPLIED_SECONDS_PREFIX + aiType, 0.0)
+	StorageUtil.IntListAdd(akTarget, APPLIED_TEXTURE_LIST, aiType, false)
+EndFunction
+
+int Function GetFxOverlaySlot(Actor akTarget, bool isFemale, int aiType, String asArea, String asOldTexture, String[] akNodes)
+	If (asOldTexture != "")
+		If (akNodes.Length > 0)
+			int slot = GetNumSlots(asArea)
+			While (slot > 0)
+				slot -= 1
+				String node = asArea + " [ovl" + slot + "]"
+				If (akNodes.Find(node) >= 0 && NiOverride.GetNodeOverrideString(akTarget, isFemale, node, 9, 0) == asOldTexture)
+					return slot
+				EndIf
+			EndWhile
+		ElseIf (!OtherFxUsesTextureInArea(akTarget, aiType, asOldTexture, asArea))
+			return GetEmptySlot(akTarget, isFemale, asArea, asOldTexture)
+		EndIf
+	EndIf
+	return GetEmptySlot(akTarget, isFemale, asArea, "")
+EndFunction
+
+bool Function OtherFxUsesTextureInArea(Actor akTarget, int aiType, String asTexture, String asArea)
+	int[] active = StorageUtil.IntListToArray(akTarget, APPLIED_TEXTURE_LIST)
+	int i = 0
+	While (i < active.Length)
+		int otherType = active[i]
+		If (otherType != aiType && StorageUtil.GetStringValue(akTarget, LAST_APPLIED_TEXTURE_PREFIX + otherType) == asTexture)
+			String[] otherNodes = StorageUtil.StringListToArray(akTarget, APPLIED_NODES_PREFIX + otherType)
+			If (otherNodes.Length == 0)
+				; A legacy layer's original areas may differ from the current profile.
+				return true
+			Else
+				int n = 0
+				String nodePrefix = asArea + " [ovl"
+				While (n < otherNodes.Length)
+					If (StringUtil.Find(otherNodes[n], nodePrefix) == 0)
+						return true
+					EndIf
+					n += 1
+				EndWhile
+			EndIf
+		EndIf
+		i += 1
+	EndWhile
+	return false
+EndFunction
+
+Function ClearFxLayer(Actor akTarget, bool isFemale, int aiType, String asTexture, String[] akNodes)
+	If (asTexture == "")
+		return
+	EndIf
+	int i = 0
+	If (akNodes.Length > 0)
+		While (i < akNodes.Length)
+			String node = akNodes[i]
+			If (NiOverride.GetNodeOverrideString(akTarget, isFemale, node, 9, 0) == asTexture)
+				ClearOverlay(akTarget, isFemale, node)
+			EndIf
+			i += 1
+		EndWhile
+	Else
+		; Old saves have only a texture path. Leave shared slots alone in areas used by another type.
+		String[] areas = GetAreas()
+		While (i < areas.Length)
+			If (!OtherFxUsesTextureInArea(akTarget, aiType, asTexture, areas[i]))
+				RemoveAreaOverlay(akTarget, isFemale, areas[i], asTexture)
+			EndIf
+			i += 1
+		EndWhile
+	EndIf
 EndFunction
 
 Function ApplyOverlay(Actor akTarget, bool isFemale, String asArea, String asOverlaySlot, String asTexture, String asNormalTexture)
@@ -395,20 +561,25 @@ Function ApplyOverlay(Actor akTarget, bool isFemale, String asArea, String asOve
 EndFunction
 
 Function RemovePartOverlay(Actor akTarget, bool isFemale, String LastEffect)
-	Log("RemovePartOverlay:" + LastEffect + " started on " + akTarget.GetLeveledActorBase().GetName())
+	If (LastEffect == "")
+		return
+	EndIf
 	String[] parts = GetAreas()
-	Int i = 0
+	int i = 0
 	While (i < parts.Length)
-		Int j = GetNumSlots(parts[i])
-		While (j > 0)
-			j -= 1
-			String Node = parts[i] + " [ovl" + j + "]"
-			String TexPath = NiOverride.GetNodeOverrideString(akTarget, isFemale, Node, 9, 0)
-			If (TexPath == LastEffect)
-				ClearOverlay(akTarget, isFemale, Node)
-			EndIf
-		EndWhile
+		RemoveAreaOverlay(akTarget, isFemale, parts[i], LastEffect)
 		i += 1
+	EndWhile
+EndFunction
+
+Function RemoveAreaOverlay(Actor akTarget, bool isFemale, String asArea, String asTexture)
+	int slot = GetNumSlots(asArea)
+	While (slot > 0)
+		slot -= 1
+		String node = asArea + " [ovl" + slot + "]"
+		If (NiOverride.GetNodeOverrideString(akTarget, isFemale, node, 9, 0) == asTexture)
+			ClearOverlay(akTarget, isFemale, node)
+		EndIf
 	EndWhile
 EndFunction
 

@@ -20,10 +20,10 @@ namespace Thread::Collision
         struct MoveHavokHook;
 
         // Caller holds _mutex.
-        static void ApplyControllerLock(RE::Actor* a_actor);
+        static bool ApplyControllerLock(RE::Actor* a_actor);
         static void ConfigureControllerForNoCollision(RE::bhkCharacterController* a_controller);
         static void DisableRigidBodyPhysics(RE::Actor* a_actor);
-        static void RestoreRigidBodyPhysics(RE::Actor* a_actor);
+        static void RestoreRigidBodyPhysics(RE::FormID a_actor);
         static void SetFootIKEnabled(RE::Actor* a_actor, bool a_enabled);
 
         static bool* IsCollisionEnabled(

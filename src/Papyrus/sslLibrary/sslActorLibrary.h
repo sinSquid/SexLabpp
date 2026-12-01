@@ -13,7 +13,14 @@ namespace Papyrus::ActorLibrary
 
     bool HasVehicle(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor);
 
+    int32_t TryBeginFxMutation(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor);
+    void EndFxMutation(RE::StaticFunctionTag*, RE::Actor* a_actor, int32_t a_token);
+    void SaveFxMutations(SKSE::SerializationInterface* a_intfc);
+    void LoadFxMutations(SKSE::SerializationInterface* a_intfc, uint32_t a_length);
+    void ClearFxMutations();
+
     RE::BSFixedString PickRandomFxSet(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor, int32_t a_type);
+    std::vector<RE::BSFixedString> PickFxSetWithAreas(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor, int32_t a_type);
     int32_t GetFxSetCount(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, int32_t a_type, RE::BSFixedString asSet);
     std::vector<RE::BSFixedString> GetFxSetAreas(VM* a_vm, StackID a_stackID, RE::StaticFunctionTag*, RE::Actor* a_actor, int32_t a_type, RE::BSFixedString asSet);
 
@@ -30,7 +37,10 @@ namespace Papyrus::ActorLibrary
 
         REGISTERFUNC(HasVehicle, "sslActorLibrary", true);
 
+        REGISTERFUNC(TryBeginFxMutation, "sslActorLibrary", true);
+        REGISTERFUNC(EndFxMutation, "sslActorLibrary", true);
         REGISTERFUNC(PickRandomFxSet, "sslActorLibrary", true);
+        REGISTERFUNC(PickFxSetWithAreas, "sslActorLibrary", true);
         REGISTERFUNC(GetFxSetCount, "sslActorLibrary", true);
         REGISTERFUNC(GetFxSetAreas, "sslActorLibrary", true);
 
