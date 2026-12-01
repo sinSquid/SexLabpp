@@ -38,13 +38,13 @@ namespace Thread::Interface
         _hasFurnitureCenter = center && !center->IsPlayerRef();
         _adjustStageOnly = instance->GetThreadProperty<bool>("VarUI_AdjustStage");
         RefreshTargets(a_hud);
-        for (auto& target : _targets)
-            RefreshValues(a_hud, target);
+        RefreshStageOffsets(a_hud);
     }
 
     void OffsetAdjustPanel::Close()
     {
         _targets.clear();
+        _actorMapping.reset();
         _hasFurnitureCenter = false;
         _adjustStageOnly = false;
     }
@@ -59,7 +59,7 @@ namespace Thread::Interface
         if (_hasFurnitureCenter)
             _targets.push_back({ .label = "Center", .isCenter = true });
 
-        const auto actors = instance->GetActors();
+        const auto& actors = instance->GetActors();
         for (std::size_t positionIndex = 0; positionIndex < actors.size(); ++positionIndex) {
             auto* actor = actors[positionIndex];
             if (!actor)
@@ -83,20 +83,11 @@ namespace Thread::Interface
         });
     }
 
-    void OffsetAdjustPanel::RefreshValues(SceneHUD& a_hud, TargetItem& a_target)
+    void OffsetAdjustPanel::RefreshValues(TargetItem& a_target, const Registry::Scene* scene, const Registry::Stage* stage,
+        const std::vector<RE::Actor*>& actors, bool remap, bool newSetup)
     {
-        auto instance = a_hud.GetThreadInstance();
-        if (!instance)
-            return;
-        const auto* scene = instance->GetActiveScene();
-        const auto* stage = instance->GetActiveStage();
-        if (!scene || !stage)
-            return;
-
         std::size_t positionIndex = a_target.positionIndex;
-        a_target.valid = true;
-        if (!a_target.isCenter) {
-            const auto& actors = instance->GetActors();
+        if (!a_target.isCenter && remap) {
             const auto it = std::ranges::find_if(actors, [&](RE::Actor* actor) {
                 return actor && actor->GetFormID() == a_target.formId;
             });
@@ -105,9 +96,12 @@ namespace Thread::Interface
                 a_target.draggingAxis.reset();
                 return;
             }
+            a_target.valid = true;
             positionIndex = static_cast<std::size_t>(std::distance(actors.begin(), it));
         }
-        if (a_target.sourceScene != scene || a_target.sourceStage != stage || a_target.positionIndex != positionIndex) {
+        if (!a_target.valid)
+            return;
+        if (newSetup || a_target.sourceScene != scene || a_target.sourceStage != stage || a_target.positionIndex != positionIndex) {
             a_target.axes = {};
             a_target.draggingAxis.reset();
             ++a_target.mappingRevision;
@@ -118,10 +112,7 @@ namespace Thread::Interface
 
         if (!a_target.isCenter && a_target.positionIndex >= stage->positions.size())
             return;
-        Registry::Coordinate offset;
-        Registry::Library::GetSingleton()->ReadScene(scene, [&](const auto* current) {
-            offset = a_target.isCenter ? current->furnitureOffset.GetOffset() : stage->positions[a_target.positionIndex].offset.GetOffset();
-        });
+        const auto& offset = a_target.isCenter ? scene->furnitureOffset.GetOffset() : stage->positions[a_target.positionIndex].offset.GetOffset();
         const std::array rawValues{ offset.location.x, offset.location.y, offset.location.z, offset.rotation };
         for (std::size_t axisIndex = 0; axisIndex < kAxisDefinitions.size(); ++axisIndex) {
             auto& state = a_target.axes[axisIndex];
@@ -139,8 +130,22 @@ namespace Thread::Interface
 
     void OffsetAdjustPanel::RefreshStageOffsets(SceneHUD& a_hud)
     {
-        for (auto& target : _targets)
-            RefreshValues(a_hud, target);
+        auto instance = a_hud.GetThreadInstance();
+        if (!instance || _targets.empty())
+            return;
+        const auto* scene = instance->GetActiveScene();
+        const auto* stage = instance->GetActiveStage();
+        if (!scene || !stage)
+            return;
+        const auto& actors = instance->GetActors();
+        const std::pair mapping{ instance->GetSetupTicket(), instance->GetInteractionLayout() };
+        const bool remap = _actorMapping != mapping;
+        const bool newSetup = _actorMapping && _actorMapping->first != mapping.first;
+        Registry::Library::GetSingleton()->ReadScene(scene, [&](const Registry::Scene* current) {
+            for (auto& target : _targets)
+                RefreshValues(target, current, stage, actors, remap, newSetup);
+        });
+        _actorMapping = mapping;
     }
 
     void OffsetAdjustPanel::OnSetOffset(SceneHUD& a_hud, Registry::CoordinateType a_axis, std::uint32_t a_targetId, float a_value)
@@ -158,7 +163,6 @@ namespace Thread::Interface
         for (auto& target : _targets) {
             target.axes = {};
             target.draggingAxis.reset();
-            RefreshValues(a_hud, target);
         }
     }
 
@@ -328,6 +332,7 @@ namespace Thread::Interface
         ImGuiMCP::SetNextWindowSizeConstraints({ 0.0f, 0.0f }, { FLT_MAX, scale.Px(UI::Theme::Offset.maxBodyHeight) });
         ImGuiMCP::BeginChild("##slpp_oamTargets", { -FLT_MIN, 0.0f }, ImGuiMCP::ImGuiChildFlags_AutoResizeY, ImGuiMCP::ImGuiWindowFlags_None);
 
+        RefreshStageOffsets(a_hud);
         for (std::size_t targetIndex = 0; targetIndex < _targets.size(); ++targetIndex) {
             if (targetIndex != 0)
                 ImGuiMCP::Separator();
@@ -344,7 +349,6 @@ namespace Thread::Interface
 
     void OffsetAdjustPanel::RenderTargetCard(SceneHUD& a_hud, TargetItem& a_target, std::size_t a_targetIndex)
     {
-        RefreshValues(a_hud, a_target);
         if (!a_target.valid)
             return;
         auto& scale = a_hud.GetScale();

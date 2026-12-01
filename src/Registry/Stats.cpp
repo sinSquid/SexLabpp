@@ -1,5 +1,7 @@
 #include "Stats.h"
 
+#include <unordered_set>
+
 #include "Registry/Define/RaceKey.h"
 #include "Registry/Define/Sex.h"
 
@@ -421,6 +423,30 @@ namespace Registry::Statistics
             return;
         }
         _encounters.emplace_back(fst, snd, a_type);
+    }
+
+    RE::Actor* StatisticsData::GetMostFrequentEncounterPartner(RE::Actor* a_actor) const
+    {
+        if (!a_actor)
+            return nullptr;
+
+        const std::shared_lock lock{ _m };
+        std::unordered_set<RE::FormID> seen;
+        RE::Actor* best = nullptr;
+        int32_t highestCount = 0;
+        for (const auto& encounter : _encounters) {
+            const auto* partner = encounter.GetPartner(a_actor);
+            if (!partner || !seen.insert(partner->id).second)
+                continue;  // Legacy GetTimesMet uses the first record for this pair.
+            const auto count = encounter.GetTimesMet();
+            if (count > highestCount) {
+                if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(partner->id)) {
+                    best = actor;
+                    highestCount = count;
+                }
+            }
+        }
+        return best;
     }
 
     std::vector<RE::Actor*> StatisticsData::GetTopEncounterPartners(RE::Actor* a_actor, int32_t a_limit) const

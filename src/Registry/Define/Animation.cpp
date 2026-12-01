@@ -544,6 +544,36 @@ namespace Registry
     }
 
 
+    bool Scene::HasAssignment(const std::vector<ActorFragment>& a_fragments) const
+    {
+        constexpr auto maxActors = ActorFragment::MAX_ACTOR_COUNT;
+        static_assert(maxActors <= 8);
+        const auto count = a_fragments.size();
+        if (count != positions.size() || count > maxActors)
+            return false;
+
+        std::array<uint8_t, maxActors> choices{};
+        for (size_t actor = 0; actor < count; ++actor) {
+            for (size_t slot = 0; slot < count; ++slot) {
+                if (positions[slot].data.GetCompatibilityScore(a_fragments[actor]) != 0)
+                    choices[actor] |= static_cast<uint8_t>(1u << slot);
+            }
+            if (!choices[actor])
+                return false;
+        }
+        const auto match = [&](auto&& self, size_t actor, unsigned used) -> bool {
+            if (actor == count)
+                return true;
+            for (unsigned available = choices[actor] & ~used; available; available &= available - 1) {
+                const auto slot = available & (0u - available);
+                if (self(self, actor + 1, used | slot))
+                    return true;
+            }
+            return false;
+        };
+        return match(match, 0, 0);
+    }
+
     std::vector<std::vector<RE::Actor*>> Scene::FindAssignments(const std::vector<ActorFragment>& a_fragments, bool a_firstOnly) const
     {
         if (a_fragments.size() != positions.size())

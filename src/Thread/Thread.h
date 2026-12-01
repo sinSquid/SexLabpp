@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+
 #include "Registry/Library.h"
 #include "Thread/Interaction/NiSurface/CollisionManager.h"
 
@@ -41,6 +43,13 @@ namespace Thread
             std::optional<float> ghostAlpha{ std::nullopt };
             uint8_t uniquePermutations{ 0 };
             bool playbackSpeedPending{ false };
+            uint32_t sampledInteractionMask{ 0 };
+            uint64_t sampledInteractionLayout{ 0 };
+            uint64_t publishedHudLayout{ 0 };
+            std::optional<int32_t> hudSampleSequence;
+            float hudEnjoyment{ 0.0f };
+            RE::BSFixedString hudInteractionText;
+            std::optional<uint32_t> hudInteractionMask;
         };
 
         struct Center
@@ -116,10 +125,14 @@ namespace Thread
         bool SetActiveScene(const Registry::Scene* a_scene);
         const Registry::Scene* GetActiveScene() { return activeScene; }
         const Registry::Stage* GetActiveStage() { return activeStage; }
+        int GetSetupRevision() const { return setupRevision; }
+        uint64_t GetInteractionLayout() const { return interactionLayout; }
+        uint32_t GetCurrentHudMask(Position& a_position, bool a_refreshContacts = false);
         uint64_t GetSetupTicket() const { return setupTicket; }
         float GetPreparationElapsedTime(int a_revision) const { return a_revision == setupRevision ? static_cast<float>(preparationElapsed) : -1.0f; }
         const std::vector<const Registry::Scene*>& GetThreadScenes(SceneType a_type) const;
-        std::vector<const Registry::Scene*> GetThreadScenes();
+        // The caller retains Instance::Access while reading the view.
+        std::span<const Registry::Scene* const> GetThreadScenes() const;
 
         const std::vector<RE::Actor*>& GetActors();
         Position* GetPosition(RE::Actor* a_actor);
@@ -160,7 +173,7 @@ namespace Thread
 
         void UpdateMenuTimerDisplay(float a_duration, float a_timer);
         void EnjBarsChangeHighlightedPartner(RE::Actor* a_target);
-        void EnjBarsUpdateSlider(RE::Actor* a_position, float a_enjoyment, RE::BSFixedString a_interactions);
+        void EnjBarsUpdateSlider(RE::Actor* a_position, float a_enjoyment, RE::BSFixedString a_interactions, std::optional<uint32_t> a_mask = std::nullopt);
         void RegisterRaiseEnjAttempt(RE::Actor* a_position, float a_nextTimeCycle);
         void OnStageChangedUpdateHUD();
 
@@ -221,6 +234,7 @@ namespace Thread
         RE::TESQuest* linkedQst;
         uint64_t setupTicket{ 0 };
         int setupRevision{ 0 };
+        uint64_t interactionLayout{ 1 };
         double preparationElapsed{ 0.0 };
         // Set under _mInstances before publication; unpublished temporaries own no manager entry.
         bool wasPublished{ false };
@@ -290,6 +304,9 @@ namespace Thread
             int revision;
         };
         static inline std::unordered_map<RE::TESQuest*, SetupRequest> setupRequests{};
+        // Publish work on active-instance insertion or a deferred weapon restore.
+        // Only the frame update clears this hint while both owning locks are held.
+        static inline std::atomic_bool _needsFrameUpdate{ false };
         static inline std::shared_mutex _mInstances{};
         static inline std::vector<std::unique_ptr<Instance>> instances{};
         static inline std::vector<std::unique_ptr<Instance>> pendingInstances{};

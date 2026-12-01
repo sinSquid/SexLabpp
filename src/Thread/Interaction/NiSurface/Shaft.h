@@ -8,11 +8,11 @@ namespace Thread::Interaction::NiSurface::Geometry
     class Shaft
     {
       public:
-        Shaft(RE::Actor* a_actor, RE::NiPointer<RE::NiNode> a_baseNode, const glm::mat3& a_rotation);
+        Shaft(RE::Actor* a_actor, RE::NiPointer<RE::NiNode> a_baseNode, const glm::mat3& a_rotation, std::uint64_t a_equipmentSignature);
 
         GeometryMath::Segment GetReferenceSegment() const;
         RE::NiPointer<RE::NiNode> GetBaseReferenceNode() const;
-        void UpdateCollisionShape();
+        void UpdateCollisionShape(std::optional<std::uint64_t>& a_frameEquipmentSignature);
         const ShaftShape* GetCollisionShape() const { return collisionShape ? std::addressof(*collisionShape) : nullptr; }
 
       private:
@@ -27,6 +27,7 @@ namespace Thread::Interaction::NiSurface::Geometry
             std::uint16_t vertex;
             RE::NiPoint3 local;
             std::vector<Influence> influences;
+            float totalWeight{ 0.0f };
         };
 
         struct SampleRing
@@ -57,6 +58,7 @@ namespace Thread::Interaction::NiSurface::Geometry
         RE::NiMatrix3 rotation;
         std::optional<SkinnedSurface> surface;
         std::optional<ShaftShape> collisionShape;
+        mutable std::optional<GeometryMath::Segment> fittedSegment;
         std::uint64_t equipmentSignature{ 0 };
         std::uint8_t stableEquipmentFrames{ 0 };
         bool surfaceSearchPending{ false };

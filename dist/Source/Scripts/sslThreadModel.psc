@@ -1036,7 +1036,13 @@ State Making_M
 			i += 1
 		EndWhile
 		If (WaitForUndress)
+			If (_startupTimingEnabled)
+				TraceStartupPhase("undress-animation-wait-begin", prepareRevision)
+			EndIf
 			Utility.Wait(2.5)
+			If (_startupTimingEnabled)
+				TraceStartupPhase("undress-animation-wait-end", prepareRevision)
+			EndIf
 		EndIf
 		If (!IsCurrentPreparation(prepareRevision))
 			return
@@ -1065,7 +1071,13 @@ State Making_M
 			j += 1
 		EndWhile
 		If (WaitForUndress)
+			If (_startupTimingEnabled)
+				TraceStartupPhase("equipment-settle-wait-begin", prepareRevision)
+			EndIf
 			Utility.Wait(1.5)
+			If (_startupTimingEnabled)
+				TraceStartupPhase("equipment-settle-wait-end", prepareRevision)
+			EndIf
 		EndIf
 		If (!IsCurrentPreparation(prepareRevision))
 			return
@@ -1877,6 +1889,7 @@ bool Function HasActiveInteractionAnyImpl(Actor akPosition, int[] aiInterTypes) 
 Actor Function GetPartnerByInteractionTypeImpl(Actor akPosition, int aiInterType) native
 Actor[] Function GetPartnersByInteractionTypeImpl(Actor akPosition, int aiInterType) native
 float Function GetInteractionVelocityImpl(Actor akPosition, Actor akPartner, int aiInterType) native
+bool[] Function SampleActorInteractions(Actor akPosition, bool abCaptureHud, int aiSetupRevision, int aiSequence) native
 string Function GetInteractionStringImpl(Actor akPosition) native
 string[] Function GetInteractionStringArrayImpl(Actor akPosition) native
 
@@ -2626,7 +2639,15 @@ Faction Property PlayerMarriedFaction Auto
 ; --- Interactions Factors                       --- ;
 ; -------------------------------------------------- ;
 
+float Function CalcInteractionFactorImpl(Actor akPosition, bool[] interActive) native
+
 float Function CalcInteractionFactor(Actor akPosition, bool[] interActive)
+	float result = CalcInteractionFactorImpl(akPosition, interActive)
+	If (result != -1.0)
+		return result
+	EndIf
+	; A derived controller can override the velocity formula, including in a state.
+	; A stock formula equal to the sentinel is also valid and recomputes here.
 	float factorTotal = 0.25
 	float[] factorValues = sslSystemConfig.GetEnjoymentFactors()
 	int len = interActive.Length
@@ -2639,7 +2660,6 @@ float Function CalcInteractionFactor(Actor akPosition, bool[] interActive)
 			float velFactor = CalcInterVelocityFactor(akPosition, i)
 			float adjustedFactor = 0.25 + (factorValues[i] / 5.0)
 			factorTotal += (adjustedFactor * velFactor)
-			;Log("InterFactor: TYPE: " + i + ", Value: " + factorValues[i] + ", Adjusted: " + adjustedFactor)
 		EndIf
 		i += 1
 	EndWhile

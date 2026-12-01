@@ -161,6 +161,8 @@ namespace Thread::Collision
         static void Thunk(T* a_actor, bool a_forceRec)
         {
             original(a_actor, a_forceRec);
+            if (!_hasActors.load(std::memory_order_acquire))
+                return;
             const std::unique_lock lock{ _mutex };
             if (std::ranges::contains(_cache, a_actor->GetFormID())) {
                 // MoveHavok can replace or reattach the controller during a scene.
@@ -198,10 +200,13 @@ namespace Thread::Collision
         }
         _cache.clear();
         physicsStates.clear();
+        _hasActors.store(false, std::memory_order_release);
     }
 
     bool CollisionHandler::HasActor(RE::FormID a_actor)
     {
+        if (!_hasActors.load(std::memory_order_acquire))
+            return false;
         const std::shared_lock lock{ _mutex };
         return std::ranges::contains(_cache, a_actor);
     }
@@ -340,7 +345,7 @@ namespace Thread::Collision
 
     void CollisionHandler::Hook_ApplyMovementDelta(RE::Actor* a_actor, float a_delta)
     {
-        if (a_actor) {
+        if (a_actor && _hasActors.load(std::memory_order_acquire)) {
             std::unique_lock lock{ _mutex };
             if (std::ranges::contains(_cache, a_actor->GetFormID()) && ApplyControllerLock(a_actor))
                 return;
@@ -352,7 +357,7 @@ namespace Thread::Collision
     {
         a_result = _IsCollisionEnabled(a_this, a_result, a_collidableA, a_collidableB);
 
-        if (!*a_result) {
+        if (!*a_result || !_hasActors.load(std::memory_order_acquire)) {
             return a_result;
         }
 
@@ -391,6 +396,7 @@ namespace Thread::Collision
             return;
 
         _cache.push_back(a_actor);
+        _hasActors.store(true, std::memory_order_release);
         physicsStates.try_emplace(a_actor);
 
         auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actor);
@@ -413,5 +419,6 @@ namespace Thread::Collision
             SetFootIKEnabled(actor, true);
         RestoreRigidBodyPhysics(a_actor);
         physicsStates.erase(a_actor);
+        _hasActors.store(!_cache.empty(), std::memory_order_release);
     }
 }

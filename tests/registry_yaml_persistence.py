@@ -27,6 +27,12 @@ code = r'''
 #include <Windows.h>
 #include <yaml-cpp/yaml.h>
 #include <atomic>
+#include <algorithm>
+#include <array>
+#include <functional>
+#include <memory>
+#include <string_view>
+#include <vector>
 #include <cassert>
 #include <filesystem>
 #include <format>
@@ -40,6 +46,7 @@ code = r'''
 #include <system_error>
 #include <utility>
 #include <unordered_set>
+#include <unordered_map>
 namespace fs = std::filesystem;
 namespace logger {
     template <class... Args> void info(Args&&...) {}
@@ -68,7 +75,25 @@ namespace Util {
 struct Scene {
     std::string id;
     bool enabled{true};
+    std::vector<int> positions{0, 1};
+    bool privateScene{false};
+    std::string tag{"tag"};
+    bool IsPrivate() const { return privateScene; }
+    bool IsEnabled() const { return enabled; }
+    bool IsCompatibleTags(const struct TagDetails& tags) const;
     void Load(const YAML::Node& node) { enabled = node["enabled"].as<bool>(); }
+    void Save(YAML::Node& node) const { node["enabled"] = enabled; }
+};
+struct TagDetails { const std::vector<std::string_view>& filter; };
+bool Scene::IsCompatibleTags(const TagDetails& tags) const { return tags.filter.empty() || tag == tags.filter.front(); }
+struct ActorFragment { static constexpr size_t MAX_ACTOR_COUNT = 5; };
+namespace Registry { using Scene = ::Scene; }
+struct AnimPackage {
+    std::string name, hash;
+    std::vector<std::unique_ptr<Scene>> scenes;
+    mutable uint64_t editGeneration{1}, savedGeneration{0};
+    const auto& GetName() const { return name; }
+    const auto& GetHash() const { return hash; }
 };
 struct Voice {
     std::string id;
@@ -81,6 +106,20 @@ struct Library {
     static inline fs::path SCENE_USER_CONFIG, VOICE_SETTING_PATH, VOICE_SETTINGS_CACHES_PATH;
     mutable std::shared_mutex _mScenes, _mVoice;
     std::map<std::string, Scene*> sceneMap;
+    mutable std::mutex _sceneSaveMutex;
+    std::vector<std::unique_ptr<AnimPackage>> packages;
+    std::map<const Scene*, const AnimPackage*> scenePackages;
+    using SceneCountIndex = std::array<std::vector<const Scene*>, 6>;
+    std::optional<SceneCountIndex> scenesByActorCount;
+    void FinishSceneIndex();
+    bool SaveScenes() const;
+    void EditScene(const Scene*, const std::function<void(Scene*)>&);
+    bool EditSceneIfChangedLocked(const Scene*, const std::function<bool(Scene*)>&);
+    bool EditSceneIfChanged(const Scene*, const std::function<bool(Scene*)>&);
+    std::optional<bool> EditSceneIfChanged(const std::string&, const std::function<bool(Scene*)>&);
+    std::vector<const Scene*> GetByTags(int32_t,const std::vector<std::string_view>&) const;
+    void FilterSceneIds(std::vector<std::string>&) const;
+    std::vector<const Scene*> ResolveSceneIds(const std::vector<std::string>&,std::vector<std::string>&) const;
     std::map<std::string, Voice> voices;
     std::map<unsigned, const Voice*> savedVoices;
     std::set<std::string> removedVoiceCacheKeys;
@@ -97,12 +136,40 @@ for signature in ('fs::path RegistryIOPath(', 'std::string RegistryPathLabel(',
     extracted = function(signature, yaml_io)
     code += '\n' + extracted.replace('bool a_validateEntireFile)', 'bool a_validateEntireFile = false)')
 
+code += 'namespace Util {' + function('fs::path RegistrySettingsPath(', yaml_io) + '}'
+code += function('struct SceneSettingsPathLess') + ';'
+code += function('fs::path PackageSettingsPath(')
+
 for signature in (
     'template <class Job>\n        void RunRegistryJob',
     'void Library::InitializeSceneSettings(', 'void Library::InitializeVoiceSettings(',
     'void Library::InitializeVoiceCache(', 'bool Library::SaveVoices(',
 ):
     code += '\n' + function(signature)
+
+library_source = (root/'src/Registry/Library.cpp').read_text(encoding='utf-8-sig')
+for signature in ('void Library::EditScene(const Registry::Scene*', 'std::optional<bool> Library::EditSceneIfChanged(',
+                  'bool Library::EditSceneIfChanged(const Registry::Scene*', 'bool Library::EditSceneIfChangedLocked(',
+                  'void Library::FilterSceneIds(',
+                  'std::vector<const Scene*> Library::ResolveSceneIds(', 'std::vector<const Scene*> Library::GetByTags('):
+    code += function(signature, library_source)
+
+code += r'''
+std::function<void()> afterSnapshot;
+size_t writes = 0;
+bool failWrite = false;
+bool writeSnapshot(const fs::path& path, const YAML::Node& data) {
+    ++writes;
+    if (afterSnapshot) afterSnapshot();
+    return !failWrite && SaveRegistryYaml(path,data);
+}
+template<class Items,class Job>void RunPackageJobs(const Items& items,Job job,size_t) {
+    for (auto&& item : items) job(item);
+}
+'''
+code += function('bool Library::SaveScenes(').replace('SaveRegistryYaml(path, data)', 'writeSnapshot(path, data)')
+chunk = source[source.index('            SceneCountIndex index;'):source.index('        });',source.index('            SceneCountIndex index;'))]
+code += 'void Library::FinishSceneIndex() {' + chunk + '}'
 
 voice_source = (root / 'src/Registry/Define/Voice.cpp').read_text(encoding='utf-8-sig')
 for signature in ('void Voice::Load(', 'void Voice::Save('):
@@ -156,6 +223,127 @@ void writeBytes(const fs::path& file, std::string_view bytes) {
     output << bytes;
     output.close();
     assert(output);
+}
+
+void testDuplicateIdsAcrossSettingsFiles(const fs::path& directory) {
+    Library lib;
+    lib.SCENE_USER_CONFIG = directory;
+    auto add = [&](const std::string& name) {
+        auto package=std::make_unique<AnimPackage>();
+        package->name=name; package->hash="h";
+        auto scene=std::make_unique<Scene>(); scene->id="same_id";
+        auto* ptr=scene.get();
+        lib.scenePackages[ptr]=package.get();
+        lib.sceneMap[ptr->id]=ptr;
+        package->scenes.push_back(std::move(scene));
+        lib.packages.push_back(std::move(package));
+        return ptr;
+    };
+    auto* shadowed=add("Z");
+    auto* winner=add("A");
+    assert(lib.SaveScenes());
+    assert(lib.EditSceneIfChanged(winner,[](Scene* s){s->enabled=false;return true;}));
+    assert(lib.SaveScenes());
+    shadowed->enabled=false;
+    winner->enabled=true;
+    lib.InitializeSceneSettings();
+    assert(shadowed->enabled && !winner->enabled);
+
+    // Older packs may supply overrides in standalone YAML or in another package's file.
+    fs::remove(directory/"A_h.yaml");
+    fs::remove(directory/"Z_h.yaml");
+    writeBytes(directory/"custom.yml","same_id: {enabled: true}");
+    lib.InitializeSceneSettings();
+    assert(winner->enabled);
+    fs::remove(directory/"custom.yml");
+    auto* other=add("other"); other->id="other_id";
+    lib.sceneMap["same_id"]=winner;
+    lib.sceneMap[other->id]=other;
+    writeBytes(directory/"OTHER_h.yaml","same_id: {enabled: false}");
+    lib.InitializeSceneSettings();
+    assert(!winner->enabled && shadowed->enabled);
+}
+
+void testIncrementalScenes(const fs::path& directory) {
+    Library::SCENE_USER_CONFIG = directory;
+    Library library;
+    auto add = [&](std::string name, std::string id, size_t actors) {
+        auto package = std::make_unique<AnimPackage>();
+        package->name = std::move(name); package->hash = "h";
+        auto scene = std::make_unique<Scene>();
+        scene->id = std::move(id);
+        scene->positions.resize(actors);
+        auto* ptr = scene.get();
+        auto* pkg = package.get();
+        package->scenes.push_back(std::move(scene));
+        library.packages.push_back(std::move(package));
+        library.sceneMap[ptr->id] = ptr;
+        library.scenePackages[ptr] = pkg;
+        return ptr;
+    };
+    auto* old = add("same","x",1);
+    auto* winner = add("SAME","x",2);
+    auto* unique = add("same","b",2);
+    auto* other = add("other","z",1);
+    const auto groupFile = directory/"same_h.yaml";
+    auto checkIndices = [&] {
+        assert((library.GetByTags(2,{"tag"})==std::vector<const Scene*>{unique,winner}));
+        assert((library.GetByTags(1,{})==std::vector<const Scene*>{other}));
+        assert(library.GetByTags(-1,{}).empty() && library.GetByTags(6,{}).empty());
+        assert(library.GetByTags(2,{"missing"}).empty());
+        std::vector<std::string> ids{"x","bad","b","x","bad2"}, missing;
+        assert((library.ResolveSceneIds(ids,missing)==std::vector<const Scene*>{winner,unique,winner}));
+        assert((missing==std::vector<std::string>{"bad","bad2"}));
+        library.FilterSceneIds(ids);
+        assert((ids==std::vector<std::string>{"x","b","x"}));
+    };
+    checkIndices();
+    library.FinishSceneIndex();
+    checkIndices();
+    old->enabled=false;
+    assert(library.SaveScenes() && writes==2);
+    assert(ReadRegistryYaml(groupFile).value()["x"]["enabled"].as<bool>());
+    assert(library.SaveScenes() && writes==2);
+    library.EditScene(unique,[](Scene* s){s->enabled=false;});
+    assert((library.GetByTags(2,{"tag"})==std::vector<const Scene*>{winner}));
+    afterSnapshot=[&]{library.EditScene(unique,[](Scene* s){s->enabled=true;});};
+    assert(library.SaveScenes() && writes==3);
+    assert(!ReadRegistryYaml(groupFile).value()["b"]["enabled"].as<bool>());
+    afterSnapshot={};
+    assert(library.SaveScenes() && writes==4);
+    assert(ReadRegistryYaml(groupFile).value()["b"]["enabled"].as<bool>());
+    assert(fs::remove(groupFile));
+    failWrite=true;
+    assert(!library.SaveScenes() && writes==5);
+    failWrite=false;
+    assert(library.SaveScenes() && writes==6 && fs::is_regular_file(groupFile));
+    library.EditScene(other,[](Scene* s){s->privateScene=true;});
+    assert(library.GetByTags(1,{}).empty());
+    failWrite=true;
+    assert(!library.SaveScenes() && writes==7);
+    failWrite=false;
+    assert(library.SaveScenes() && writes==8);
+    assert(library.SaveScenes() && writes==8);
+    const auto keepEnabled=[](Scene* s){if(s->enabled)return false;s->enabled=true;return true;};
+    assert(!library.EditSceneIfChanged("absent",keepEnabled).has_value());
+    assert(library.EditSceneIfChanged("b",keepEnabled)==false);
+    assert(library.SaveScenes() && writes==8);
+    assert(library.EditSceneIfChanged("b",[](Scene* s){s->enabled=false;return true;})==true);
+    failWrite=true;
+    assert(!library.SaveScenes() && writes==9);
+    failWrite=false;
+    assert(library.SaveScenes() && writes==10);
+    try {
+        library.EditSceneIfChanged("b",[](Scene* s)->bool{s->enabled=true;throw std::runtime_error("after write");});
+        assert(false);
+    } catch(const std::runtime_error&) {}
+    assert(library.SaveScenes() && writes==11);
+    assert(ReadRegistryYaml(groupFile).value()["b"]["enabled"].as<bool>());
+    assert(library.SaveScenes() && writes==11);
+    assert(!library.EditSceneIfChanged(unique,keepEnabled));
+    assert(library.SaveScenes() && writes==11);
+    assert(library.EditSceneIfChanged(unique, [](Scene* s) {s->enabled=false;return true;}));
+    assert(library.SaveScenes() && writes==12);
 }
 
 void testVoiceRoundtrip(const fs::path& directory) {
@@ -242,6 +430,8 @@ int main() {
     assert((Settings::array == std::vector<int>{4, 5}));
     const auto sceneDir = fs::path("scenes");
     testSceneRoundtrip(sceneDir);
+    testIncrementalScenes(sceneDir/"incremental");
+    testDuplicateIdsAcrossSettingsFiles(sceneDir/"duplicates");
     const auto voiceDir = fs::path("voice") / std::string(90, 'a') / std::string(90, 'b') / std::string(90, 'c');
     assert(fs::absolute(voiceDir).native().size() >= MAX_PATH);
     testSceneRoundtrip(voiceDir / "scenes");

@@ -127,7 +127,8 @@ namespace Thread::Interface
     void ElementCtrlPanel::Render(SceneHUD& a_hud)
     {
         auto inst = a_hud.GetThreadInstance();
-        if (!inst)
+        const auto model = a_hud.GetThreadModelScript();
+        if (!inst || !model)
             return;
         auto& scale = a_hud.GetScale();
 
@@ -203,18 +204,18 @@ namespace Thread::Interface
             ImGuiMCP::SetCursorScreenPos({ toggleRowMin.x, toggleRowMin.y + toggleRowH });
         };
 
-        bool state_gameHud = inst->GetThreadProperty<bool>("ElementUI_GameHUD");
+        bool state_gameHud = Script::GetTrivialProperty<bool>(model, "ElementUI_GameHUD");
         DrawToggleRow("Game HUD", "gameHud", state_gameHud, [&](bool val) {
             inst->SetThreadProperty<bool>("ElementUI_GameHUD", val);
             Papyrus::SexLabUtil::HideElementsGameHUD(nullptr, !val);
         });
 
-        bool state_AnimSpeed = inst->GetThreadProperty<bool>("ElementUI_AnimSpeed");
+        bool state_AnimSpeed = Script::GetTrivialProperty<bool>(model, "ElementUI_AnimSpeed");
         DrawToggleRow("Anim Speed Overlay", "animSpeed", state_AnimSpeed, [&](bool val) {
             inst->SetThreadProperty<bool>("ElementUI_AnimSpeed", val);
         });
 
-        bool state_EnjBars = inst->GetThreadProperty<bool>("ElementUI_EnjBars");
+        bool state_EnjBars = Script::GetTrivialProperty<bool>(model, "ElementUI_EnjBars");
         DrawToggleRow("Enj Bars Overlay", "enjBars", state_EnjBars, [&](bool val) {
             inst->SetThreadProperty<bool>("ElementUI_EnjBars", val);
         });
@@ -231,7 +232,7 @@ namespace Thread::Interface
             Row{ "Offset Adjust Panel", "ElementUI_OffsetAdjust", PanelId::kOffsetAdjust },
         };
         for (const auto& row : panelRows) {
-            bool state = inst->GetThreadProperty<bool>(row.property);
+            bool state = Script::GetTrivialProperty<bool>(model, row.property);
             DrawToggleRow(row.label, row.property, state, [&](bool val) {
                 inst->SetThreadProperty<bool>(row.property, val);
                 if (!val && a_hud.IsPanelOpen(row.panel))
@@ -239,7 +240,7 @@ namespace Thread::Interface
             });
         }
 
-        bool state_DebugNodeDraw = inst->GetThreadProperty<bool>("ElementUI_DebugNodeDraw");
+        bool state_DebugNodeDraw = Script::GetTrivialProperty<bool>(model, "ElementUI_DebugNodeDraw");
         DrawToggleRow("Debug Node Draw", "debugNodeDraw", state_DebugNodeDraw, [&](bool val) {
             inst->SetThreadProperty<bool>("ElementUI_DebugNodeDraw", val);
         });

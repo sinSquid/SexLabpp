@@ -137,13 +137,14 @@ namespace Thread::Interaction::NiSurface::Geometry
         // FaceGen mouth meshes are denture-like; retain the named child and read its updated world bound each frame.
         mouth = FindMouth(obj);
 
+        std::optional<std::uint64_t> equipmentSignature;
         for (const auto& base : SHAFT_BASES) {
             auto* object = obj->GetObjectByName(base.name);
             auto* node = object ? object->AsNode() : nullptr;
             if (!node) {
                 continue;
             }
-            shafts.emplace_back(a_actor, RE::NiPointer{ node }, base.rotation);
+            shafts.emplace_back(a_actor, RE::NiPointer{ node }, base.rotation, GetBipedSignature(a_actor, equipmentSignature));
         }
         logger::info("NiSurface Interaction: Shaft discovery actor {:X}: configured bases found={}", a_actor->GetFormID(), shafts.size());
         const std::array<RE::NiAVObject*, 2> vaginalTargets{ leftVagina.get(), rightVagina.get() };
@@ -335,8 +336,9 @@ namespace Thread::Interaction::NiSurface::Geometry
 
     void ActorGeometry::UpdateShafts()
     {
+        std::optional<std::uint64_t> frameEquipmentSignature;
         for (auto& shaft : shafts) {
-            shaft.UpdateCollisionShape();
+            shaft.UpdateCollisionShape(frameEquipmentSignature);
         }
     }
 

@@ -1,4 +1,5 @@
 #include "sslThreadModel.h"
+#include "sslSystemConfig.h"
 
 #include "Registry/Library.h"
 #include "Registry/Stats.h"
@@ -12,6 +13,8 @@
 #include "Util/Script.h"
 #include "Util/StringUtil.h"
 #include "Util/World.h"
+
+#undef GetObject  // WinGDI macro shadows BSScript::Variable::GetObject.
 
 using Offset = Registry::CoordinateType;
 
@@ -206,6 +209,23 @@ namespace Papyrus::ThreadModel
             instance->EnjBarsUpdateSlider(a_alias->GetActorReference(), a_enjoyment, a_interactions);
         }
 
+        void EnjBarsUpdateValue(ALIASARGS, float a_enjoyment, RE::Actor* a_sampledActor, int32_t a_revision, int32_t a_sequence, bool a_refreshContacts)
+        {
+            if (!a_sampledActor || a_alias->GetActorReference() != a_sampledActor)
+                return;
+            auto instance = Thread::Instance::GetInstance(a_alias->owningQuest);
+            if (!instance || instance->GetSetupRevision() != a_revision)
+                return;
+            auto* position = instance->GetPosition(a_sampledActor);
+            if (!position || position->hudSampleSequence != a_sequence)
+                return;
+            position->hudSampleSequence.reset();
+            const auto mask = instance->GetCurrentHudMask(*position, a_refreshContacts);
+            if (position->hudEnjoyment != a_enjoyment || position->hudInteractionMask != mask ||
+                position->publishedHudLayout != instance->GetInteractionLayout())
+                instance->EnjBarsUpdateSlider(a_sampledActor, a_enjoyment, {}, mask);
+        }
+
         void RegisterRaiseEnjAttempt(ALIASARGS, float a_nextTimeCycle)
         {
             const auto& a_qst = a_alias->owningQuest;
@@ -239,10 +259,12 @@ namespace Papyrus::ThreadModel
     std::vector<RE::BSFixedString> GetPlayingScenes(QUESTARGS)
     {
         GET_INSTANCE({});
-        return std::ranges::fold_left(instance->GetThreadScenes(), std::vector<RE::BSFixedString>{}, [](auto acc, const auto& it) {
-            acc.push_back(it->id);
-            return acc;
-        });
+        const auto scenes = instance->GetThreadScenes();
+        std::vector<RE::BSFixedString> ids;
+        ids.reserve(scenes.size());
+        for (const auto* scene : scenes)
+            ids.emplace_back(scene->id);
+        return ids;
     }
 
     std::vector<RE::Actor*> GetPositions(QUESTARGS)
@@ -291,27 +313,20 @@ namespace Papyrus::ThreadModel
         if (!ticket)
             return;
         const auto library = Registry::Library::GetSingleton();
-        const auto toVector = [&](const auto& a_list) {
-            return std::ranges::fold_left(a_list, std::vector<const Registry::Scene*>{}, [&](auto acc, const auto& it) {
-                const auto scene = library->GetSceneById(it);
-                if (!scene) {
-                    const auto err = std::format("Invalid scene id {}", it);
-                    a_vm->TraceStack(err.c_str(), a_stackID);
-                    return acc;
-                }
-                acc.push_back(scene);
-                return acc;
-            });
-        };
         try {
-            const Thread::Instance::FurniturePreference preference{ a_furniturepref };
-            const Thread::Instance::SceneMapping scenes{
-                toVector(a_scenesPrimary),
-                toVector(a_scenesLeadIn),
-                toVector(a_scenesCustom)
+            std::vector<RE::BSFixedString> missing;
+            Thread::Instance::SceneMapping scenes{
+                library->ResolveSceneIds(a_scenesPrimary, missing),
+                library->ResolveSceneIds(a_scenesLeadIn, missing),
+                library->ResolveSceneIds(a_scenesCustom, missing)
             };
-            std::thread([=]() {
-                Thread::Instance::CreateInstance(a_qst, a_submissives, scenes, preference, ticket, a_revision);
+            for (const auto& id : missing) {
+                const auto err = std::format("Invalid scene id {}", id);
+                a_vm->TraceStack(err.c_str(), a_stackID);
+            }
+            const Thread::Instance::FurniturePreference preference{ a_furniturepref };
+            std::thread([a_qst, actors = std::move(a_submissives), scenes = std::move(scenes), preference, ticket, a_revision]() mutable {
+                Thread::Instance::CreateInstance(a_qst, std::move(actors), scenes, preference, ticket, a_revision);
             }).detach();
         } catch (const std::exception& e) {
             logger::error("Failed to start scene setup: {}", e.what());
@@ -705,6 +720,65 @@ namespace Papyrus::ThreadModel
     {
         GET_INSTANCE(0.0f);
         return Thread::Interaction::GetInteractionVelocityImpl(instance.get(), a_actor, a_partner, a_interType);
+    }
+
+    std::vector<bool> SampleActorInteractions(QUESTARGS, RE::Actor* a_actor, bool a_captureHud, int32_t a_revision, int32_t a_sequence)
+    {
+        GET_INSTANCE(std::vector<bool>(Thread::Interaction::kInterTypeCount, false));
+        auto flags = Thread::Interaction::GetInteractionFlagsImpl(instance.get(), a_actor, nullptr);
+        if (a_actor && a_captureHud && instance->GetSetupRevision() == a_revision) {
+            if (auto* position = instance->GetPosition(a_actor)) {
+                position->sampledInteractionMask = Thread::Interaction::InteractionMask(flags);
+                position->sampledInteractionLayout = instance->GetInteractionLayout();
+                position->hudSampleSequence = a_sequence;
+            }
+        }
+        return flags;
+    }
+
+    void RegisterInteractionFactor(VM* a_vm)
+    {
+        // CommonLib normally unwraps self to TESQuest*. That loses the script class
+        // when a mod derives a controller and overrides CalcInterVelocityFactor.
+        using Binding = RE::NativeFunction<decltype(CalcInteractionFactorImpl)>;
+        class FactorBinding final : public Binding
+        {
+        public:
+            using Binding::Binding;
+
+            bool MarshallAndDispatch(RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_dispatchVM,
+                RE::VMStackID a_stack, RE::BSScript::Variable& a_result, const RE::BSScript::StackFrame& a_frame) const override
+            {
+                const auto self = a_self.IsObject() ? a_self.GetObject() : nullptr;
+                const auto* type = self ? self->GetTypeInfo() : nullptr;
+                if (!type || (type->name != "sslThreadModel" && type->name != "sslThreadController")) {
+                    a_result.SetFloat(-1.0f);
+                    return true;
+                }
+                return Binding::MarshallAndDispatch(a_self, a_dispatchVM, a_stack, a_result, a_frame);
+            }
+        };
+        a_vm->BindNativeMethod(new FactorBinding("CalcInteractionFactorImpl", "sslThreadModel", CalcInteractionFactorImpl));
+        a_vm->SetCallableFromTasklets("sslThreadModel", "CalcInteractionFactorImpl", true);
+    }
+
+    float CalcInteractionFactorImpl(QUESTARGS, RE::Actor* a_actor, std::vector<bool> a_flags)
+    {
+        float total = 0.25f;
+        if (std::ranges::find(a_flags, true) == a_flags.end())
+            return total;
+        auto instance = Thread::Instance::GetInstance(a_qst);
+        bool registered = false;
+        const auto velocities = Thread::Interaction::GetActorInteractionVelocities(instance.get(), a_actor, registered);
+        for (size_t i = 0; i < a_flags.size(); ++i) {
+            if (!a_flags[i])
+                continue;
+            const float velocity = i < velocities.size() ? velocities[i] : 0.0f;
+            const float multiplier = registered ? std::clamp(1.0f + velocity / (velocity + 10.0f), 1.0f, 4.0f) : 1.5f;
+            const float weight = SystemConfig::GetEnjoymentFactor(nullptr, static_cast<int32_t>(i));
+            total += (0.25f + weight / 5.0f) * multiplier;
+        }
+        return total;
     }
 
     RE::BSFixedString GetInteractionStringImpl(QUESTARGS, RE::Actor* a_actor)

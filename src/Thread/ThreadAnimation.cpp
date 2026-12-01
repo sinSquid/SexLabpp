@@ -167,6 +167,7 @@ namespace Thread
         const auto stateLock = LockState();
         if (playerWeaponControl && playerWeaponControl->owner == a_linkedQst) {
             playerWeaponControl->restoreRequested = true;
+            _needsFrameUpdate.store(true, std::memory_order_release);
         }
     }
 
@@ -442,15 +443,22 @@ namespace Thread
 
     void Instance::UpdateAnimations(float a_delta)
     {
+        if (!_needsFrameUpdate.load(std::memory_order_acquire))
+            return;
         const auto stateLock = LockState();
         const bool paused = Util::IsGamePausedOrFrozen();
         if (!paused) {
             ApplyPlayerWeaponRestore();
         }
+        std::shared_lock lock{ _mInstances };
+        if (instances.empty()) {
+            // The last instance can retire before Papyrus finishes redressing the player.
+            _needsFrameUpdate.store(playerWeaponControl && playerWeaponControl->restoreRequested, std::memory_order_release);
+            return;
+        }
         const auto timeoutDelta = paused ? 0.0f : a_delta;
         // The setup grace uses unscaled, non-paused frame time, not VM wake counts.
         const auto preparationDelta = paused ? 0.0f : std::max(0.0f, RE::BSTimer::GetSingleton()->realTimeDelta);
-        std::shared_lock lock{ _mInstances };
         for (auto&& instance : instances) {
             instance->preparationElapsed += preparationDelta;
             instance->UpdateFixedLengthTimer(timeoutDelta);
@@ -509,8 +517,6 @@ namespace Thread
 
     void Instance::TryStartAnimations()
     {
-        std::vector<std::vector<ActiveClip>> activeClips(pendingAnimations.size());
-
         for (auto& pending : pendingAnimations) {
             if (!pending.transitionAcknowledged && pending.retryDelay <= 0.0f) {
                 pending.readinessChecks++;
@@ -572,13 +578,14 @@ namespace Thread
             }
         }
 
-        // Snapshot active clips so later updates can verify each transition
-        for (size_t i = 0; i < pendingAnimations.size(); i++) {
-            const auto& pending = pendingAnimations[i];
+        // Capture the whole pending group before dispatch. Each retry overwrites
+        // its own baseline; acknowledged actors keep theirs for playback verification.
+        for (auto& pending : pendingAnimations) {
             if (pending.transitionAcknowledged || pending.retryDelay > 0.0f) {
                 continue;
             }
-            if (!GetActiveClips(pending.actor, activeClips[i])) {
+            pending.previousClips.clear();
+            if (!GetActiveClips(pending.actor, pending.previousClips)) {
                 return;
             }
         }
@@ -601,7 +608,6 @@ namespace Thread
                 pending.retryDelay = 0.1f;
                 continue;
             }
-            pending.previousClips = std::move(activeClips[i]);
             pending.transitionAcknowledged = true;
             const auto readinessElapsed = pending.elapsed;
             pending.elapsed = 0.0f;

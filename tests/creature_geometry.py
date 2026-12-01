@@ -21,7 +21,7 @@ shaft_discovery = geometry[geometry.index('        for (const auto& base : SHAFT
 shaft_names = re.findall(r'ShaftBase\{ "([^"]+)"', geometry)
 crotch = geometry[geometry.index('    std::optional<GeometryMath::Segment> ActorGeometry::GetCrotchSegment()'):]
 crotch = crotch[:crotch.index('\n    }') + len('\n    }')]
-readiness = manager[manager.index('        bool geometryChanged ='):manager.index('        std::vector<ActorState::Frame> frames;')]
+readiness = manager[manager.index('        bool geometryChanged ='):manager.index('        const SKSE::stl::scope_exit clearFrames')]
 readiness = readiness.replace('return;', 'return false;')
 
 code = r'''
@@ -132,6 +132,7 @@ struct Frame {
     struct { int actor=1; ActorGeometry geometry; std::vector<Interaction> interactions; } state;
     CheckedOptional<Opening> vaginalOpening,analOpening;
     std::vector<Interaction> interactions;
+    void RecordInteraction(Interaction hit) { interactions.push_back(hit); }
     bool DetectShaftCrotch(const Frame&,const Geometry::Shaft&);
 };
 '''+crotch_detection+r'''

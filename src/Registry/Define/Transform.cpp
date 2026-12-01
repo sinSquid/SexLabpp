@@ -75,41 +75,32 @@ namespace Registry
         return 0.0f;
     }
 
-    void Transform::SetOffset(const Coordinate& a_newoffset)
+    bool Transform::SetOffset(const Coordinate& a_newoffset)
     {
+        const bool changed = _offset != a_newoffset;
         _offset = a_newoffset;
+        return changed;
     }
 
-    void Transform::SetOffset(float x, float y, float z, float rot)
+    bool Transform::SetOffset(float x, float y, float z, float rot)
     {
-        _offset.location = { x, y, z };
-        _offset.rotation = glm::radians(rot);
+        return SetOffset(Coordinate{ x, y, z, glm::radians(rot) });
     }
 
-    void Transform::SetOffset(float a_value, CoordinateType a_type)
+    bool Transform::SetOffset(float a_value, CoordinateType a_type)
     {
-        switch (a_type) {
-        case CoordinateType::X:
-            _offset.location.x = a_value;
-            break;
-        case CoordinateType::Y:
-            _offset.location.y = a_value;
-            break;
-        case CoordinateType::Z:
-            _offset.location.z = a_value;
-            break;
-        case CoordinateType::R:
-            _offset.rotation = glm::radians(a_value);
-            break;
-        default:
+        if (a_type >= CoordinateType::Total) {
             logger::error("Invalid offset type: {}", std::to_underlying(a_type));
-            break;
+            return false;
         }
+        const auto value = a_type == CoordinateType::R ? glm::radians(a_value) : a_value;
+        auto& field = a_type == CoordinateType::R ? _offset.rotation : _offset.location[a_type];
+        return std::exchange(field, value) != value;
     }
 
-    void Transform::ResetOffset()
+    bool Transform::ResetOffset()
     {
-        _offset = _raw;
+        return SetOffset(_raw);
     }
 
     Coordinate Transform::ApplyReturn(const Coordinate& a_coordinate) const

@@ -17,6 +17,7 @@ namespace Thread::Interaction::NiSurface
 
       private:
         void UpdateInteractions(float a_delta, bool a_drawCollision);
+        // The three detector passes run inside UpdateInteractions with state and scene locks held.
         void DetectShaftInteractions(std::vector<ActorState::Frame>& a_frames, const ActorState::Frame& a_source);
         void DetectVaginalInteractions(std::vector<ActorState::Frame>& a_frames, const ActorState::Frame& a_source);
         void DetectGeneralInteractions(std::vector<ActorState::Frame>& a_frames, const ActorState::Frame& a_source);
@@ -36,6 +37,7 @@ namespace Thread::Interaction::NiSurface
         static void Unregister(RE::FormID a_id) noexcept;
 
       private:
+        static inline std::atomic_bool _hasScenes{ false };
         static inline std::mutex _mutex{};
         static inline std::vector<std::pair<RE::FormID, std::shared_ptr<Scene>>> scenes;
     };

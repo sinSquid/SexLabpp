@@ -72,8 +72,10 @@ Function SyncBackend()
 	While (i < aliases.Length && ii < profiles.Length)
 		sslBaseExpression expr = aliases[i] as sslBaseExpression
 		If (expr)
-			expr.Registry = expr.GOTTA_LOVE_PEOPLE_WHO_THINK_REGISTRATION_FUNCTIONS_ARE_JUST_DECORATION
-			expr.Registry = profiles[ii]
+			If (expr.Registry != profiles[ii])
+				expr.Registry = expr.GOTTA_LOVE_PEOPLE_WHO_THINK_REGISTRATION_FUNCTIONS_ARE_JUST_DECORATION
+				expr.Registry = profiles[ii]
+			EndIf
 			ii += 1
 		EndIf
 		i += 1
@@ -130,10 +132,13 @@ endFunction
 
 sslBaseExpression[] function GetByTag(string Tag, bool ForFemale = true)
 	bool[] Valid = Utility.CreateBoolArray(Slotted)
+	If (Valid.Length == 0)
+		return GetList(Valid)
+	EndIf
 	Alias[] aliases = GetAliases()
 	int i = 0
 	int ii = 0
-	While (i < aliases.Length)
+	While (i < aliases.Length && ii < Valid.Length)
 		sslBaseExpression it = aliases[i] as sslBaseExpression
 		If (it && it.Registered)
 			Valid[ii] = it.Enabled && it.HasTag(Tag) && ((ForFemale && it.PhasesFemale > 0) || (!ForFemale && it.PhasesMale > 0))
@@ -273,13 +278,9 @@ sslBaseExpression[] function GetSlots(int page = 1, int perpage = 125)
 	if page > PageCount(perpage) || page < 1
 		return sslUtility.ExpressionArray(0)
 	endIf
-	sslBaseExpression[] PageSlots
 	int skippages = (page - 1) * perpage
-	if page == PageCount(perpage)
-		PageSlots = sslUtility.ExpressionArray(Slotted - skippages)
-	else
-		PageSlots = sslUtility.ExpressionArray(perpage)
-	endIf
+	int remaining = PapyrusUtil.ClampInt(Slotted - skippages, 0, perpage)
+	sslBaseExpression[] PageSlots = sslUtility.ExpressionArray(remaining)
 	Alias[] aliases = GetAliases()
 	int i = 0
 	int ii = 0

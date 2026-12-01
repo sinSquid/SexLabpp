@@ -1,5 +1,8 @@
 #pragma once
 
+#include <span>
+#include <unordered_set>
+
 #include "RaceKey.h"
 #include "Sex.h"
 
@@ -75,7 +78,8 @@ namespace Registry
         /// @param a_fragments A vector of ActorFragment objects to be merged into a single hash.
         /// @return A FragmentHash representing the combined attributes of the input fragments.
         /// @note The order of the fragments does not matter, as the hash is designed to be independent of the order of the input fragments.
-        static FragmentHash MakeFragmentHash(std::vector<ActorFragment> a_fragments);
+        static FragmentHash MakeFragmentHash(std::span<const ActorFragment> a_fragments);
+        static std::unordered_set<FragmentHash> MakeSceneHashes(const std::vector<std::vector<ActorFragment>>& a_choices);
 
         /// @brief QoL function to convert a vector of actors to a vector of ActorFragment objects.
         /// @param a_actors A vector of RE::Actor pointers to be converted.

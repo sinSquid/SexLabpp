@@ -24,9 +24,7 @@ namespace Thread::Hooks
                 const auto frameDelta = *deltaTime;
                 Instance::UpdateAnimations(frameDelta);
                 original();
-                if (!Util::IsGamePausedOrFrozen()) {
-                    Thread::Interaction::NiSurface::Manager::OnFrameUpdate(frameDelta);
-                }
+                Thread::Interaction::NiSurface::Manager::OnFrameUpdate(frameDelta);
             }
 
             static inline REL::Relocation<decltype(Thunk)> original;

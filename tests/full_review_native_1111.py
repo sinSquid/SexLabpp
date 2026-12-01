@@ -52,10 +52,10 @@ class NativeReviewRepairs(unittest.TestCase):
 
     def test_nearest_furniture_uses_world_space(self):
         fn = body('src/Registry/Define/Furniture.cpp', 'FurnitureDetails::GetClosestCoordinatesInBound(')
-        self.assertIn('a.ApplyReturn(reference).GetDistance(center)', fn)
-        self.assertIn('b.ApplyReturn(reference).GetDistance(center)', fn)
-        bounds = body('src/Registry/Define/Furniture.cpp', 'FurnitureDetails::GetCoordinatesInBound(')
-        self.assertIn('offset.ApplyReturn(referenceCoordinates)', bounds)
+        self.assertIn('FindCoordinatesInBound(a_ref, a_filter, &center)', fn)
+        bounds = body('src/Registry/Define/Furniture.cpp', 'FurnitureDetails::FindCoordinatesInBound(')
+        self.assertIn('entry.offset.ApplyReturn(referenceCoordinates)', bounds)
+        self.assertIn('world.GetDistance(*a_center)', bounds)
         # Translation + rotation must preserve the returned LOCAL offset.
         for rotation in (0, 90, 180):
             import math

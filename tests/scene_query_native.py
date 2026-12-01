@@ -39,6 +39,8 @@ code = r'''
 #include <map>
 #include <mutex>
 #include <numbers>
+#include <optional>
+#include <optional>
 #include <shared_mutex>
 #include <set>
 #include <sstream>
@@ -49,6 +51,7 @@ code = r'''
 #include <strings.h>
 #endif
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 using namespace std;
@@ -65,12 +68,11 @@ auto sample(float radiusArg, float stepArg, Point raycastStart, bool blocked=fal
 ''' + between(furniture,'        float radius =','        std::vector<FurnitureOffset> ret') + r'''
     vector<pair<float,float>> points;
     const auto raycastTarget=raycastStart;
-    vector<int> ret;
-    const int it=1;
     const auto castRay=[&](Point p,Point){points.emplace_back(p.x,p.y);return !blocked;};
-''' + between(furniture,'            bool sampled =','Next_Iteration:;') + r'''
-Next_Iteration:;
-    assert(!points.empty() && ret.empty()==blocked);
+    const auto clear=[&]() {
+''' + between(furniture,'            bool sampled =','        if (!a_center)') + r'''
+    const bool accepted=clear();
+    assert(!points.empty() && accepted==!blocked);
     return points;
 }
 void test() {
@@ -92,6 +94,35 @@ void test() {
     assert(tilt(-.4f)==tilt(.4f));
     assert(abs(tilt(2*std::numbers::pi_v<float>-.4f)-.4f)<1.e-5f);
 } }
+namespace nearest_furniture {
+struct Coordinate {
+    float x;
+    Coordinate ApplyReturn(Coordinate reference) const {return {x+reference.x};}
+    float GetDistance(Coordinate center) const {return std::abs(center.x-x);}
+};
+struct FurnitureType {int value; auto operator<=>(const FurnitureType&)const=default;};
+struct FurnitureOffset {FurnitureType type; Coordinate offset;};
+auto pick(const vector<FurnitureOffset>& data,const Coordinate* a_center, auto isClear) {
+    vector<FurnitureOffset> ret;
+    Coordinate referenceCoordinates{100};
+    struct Filter {bool any(int type) const {return type!=0;}} a_filter;
+''' + between(furniture,'        if (!a_center) {','}  // namespace Registry') + r'''
+void test() {
+    Coordinate center{100};
+    vector<FurnitureOffset> data{{{1},{9}},{{2},{2}},{{1},{1}},{{1},{-1}},{{0},{0}}};
+    vector<float> visited;
+    auto clear=[&](Coordinate w) {visited.push_back(w.x);return w.x!=101;};
+    auto nearest=pick(data,&center,clear);
+    assert((visited==vector<float>{101,99,102}));
+    assert(nearest.size()==2 && nearest[0].offset.x==-1 && nearest[1].offset.x==2);
+    visited.clear();
+    auto all=pick(data,nullptr,clear);
+    assert((visited==vector<float>{109,102,101,99}) && all.size()==3);
+    auto tied=pick(data,&center,[](Coordinate){return true;});
+    assert(tied[0].offset.x==1);
+    assert(pick(data,&center,[](Coordinate){return false;}).empty());
+}
+}
 namespace graph_test {
 #ifndef _WIN32
 #define _stricmp strcasecmp
@@ -142,9 +173,10 @@ struct Encounter { RE::Actor owner,partner; int count; auto GetPartner(RE::Actor
     return a->id==owner.id ? &partner : nullptr;
 } int GetTimesMet()const{return count;} };
 struct StatisticsData { mutable shared_mutex _m; vector<Encounter> _encounters;
+    RE::Actor* GetMostFrequentEncounterPartner(RE::Actor*)const;
     vector<RE::Actor*> GetTopEncounterPartners(RE::Actor*,int32_t)const;
 };
-''' + function(read('src/Registry/Stats.cpp'),'std::vector<RE::Actor*> StatisticsData::GetTopEncounterPartners(') + r'''
+''' + function(read('src/Registry/Stats.cpp'),'RE::Actor* StatisticsData::GetMostFrequentEncounterPartner(') + function(read('src/Registry/Stats.cpp'),'std::vector<RE::Actor*> StatisticsData::GetTopEncounterPartners(') + r'''
 void test() {
     StatisticsData db; RE::Actor owner{4};
     db._encounters={{{4},{1},3},{{4},{2},8},{{4},{3},8},{{4},{1},99},{{4},{9},90},{{2},{4},99}};
@@ -155,6 +187,12 @@ void test() {
         assert(actual==reference);
     }
     assert(db.GetTopEncounterPartners(nullptr,10).empty());
+    // The single-result compatibility API keeps the first tie and first count for a duplicate.
+    assert(db.GetMostFrequentEncounterPartner(&owner)->id==2);
+    assert(!db.GetMostFrequentEncounterPartner(nullptr));
+    db._encounters={{{4},{9},90},{{4},{1},0},{{4},{1},99},{{4},{2},0}};
+    assert(!db.GetMostFrequentEncounterPartner(&owner));
+    db._encounters.clear(); assert(!db.GetMostFrequentEncounterPartner(&owner));
 } }
 namespace offsets {
 struct VM{int errors=0;void TraceStack(const char*,int){++errors;}};
@@ -162,15 +200,37 @@ namespace RE{using BSFixedString=string;}
 #define STATICARGS VM* a_vm,int a_stackID
 struct Coords {vector<float> values{0,0,0,0};auto AsVector()const{return values;}};
 struct Transform {Coords coords;const auto& GetOffset()const{return coords;} const auto& GetRawOffset()const{return coords;}};
-struct Scene{Transform furnitureOffset;};
+thread_local bool insideLock=false;
+struct EnabledFlag {
+    bool value=true;
+    operator bool()const{assert(insideLock);return value;}
+    EnabledFlag& operator=(bool v){assert(insideLock);value=v;return *this;}
+};
+struct Scene{Transform furnitureOffset;EnabledFlag enabled;};
 namespace Registry {
 struct Library {Scene scene; shared_mutex m; static Library* GetSingleton(){static Library l;return &l;}
-template<typename F>bool ReadScene(const string& id,F cb){shared_lock guard{m};if(id!="scene")return false;cb(&scene);return true;}};
+template<typename F>bool ReadScene(const string& id,F cb){
+    shared_lock guard{m};if(id!="scene")return false;
+    insideLock=true;cb(&scene);insideLock=false;return true;
 }
-''' + function(registry,'std::vector<float> GetSceneOffset(') + function(registry,'std::vector<float> GetSceneOffsetRaw(') + r'''
+template<typename F>optional<bool> EditSceneIfChanged(const string& id,F cb){
+    unique_lock guard{m};if(id!="scene")return nullopt;
+    insideLock=true;bool changed=cb(&scene);insideLock=false;return changed;
+}};
+}
+''' + function(registry,'bool IsSceneEnabled(') + function(registry,'void SetSceneEnabled(') + function(registry,'std::vector<float> GetSceneOffset(') + function(registry,'std::vector<float> GetSceneOffsetRaw(') + r'''
 void test() {
     auto* l=Registry::Library::GetSingleton(); VM vm;
     assert(GetSceneOffset(&vm,0,"missing")==vector<float>(4,0) && vm.errors==1);
+    assert(!IsSceneEnabled(&vm,0,"missing") && vm.errors==2);
+    SetSceneEnabled(&vm,0,"missing",true);assert(vm.errors==3);
+    assert(IsSceneEnabled(&vm,0,"scene"));
+    thread toggle([&]{
+        for(int i=0;i<1000;++i) SetSceneEnabled(&vm,0,"scene",i%2==0);
+    });
+    for(int i=0;i<1000;++i) (void)IsSceneEnabled(&vm,0,"scene");
+    toggle.join();
+    assert(!IsSceneEnabled(&vm,0,"scene") && vm.errors==3);
     thread writer([&]{for(int i=0;i<10000;++i) {
         unique_lock lock{l->m};for(auto& v:l->scene.furnitureOffset.coords.values) v=float(i);
     }});
@@ -198,7 +258,7 @@ struct Scene {
         assert(reading);
         return d.tag.empty() || find(tags.begin(),tags.end(),d.tag)!=tags.end();
     }
-    vector<int> FindAssignments(int,bool)const {assert(!reading);return {1};}
+    bool HasAssignment(int)const {assert(!reading);return true;}
 };
 struct Library {
     static Library* GetSingleton(){static Library lib;return &lib;}
@@ -234,6 +294,7 @@ namespace RE {struct StaticFunctionTag{}; using BSFixedString=string;}
 struct VM{void TraceStack(const char*,int){}};
 struct TagData {
     vector<string> _annotations;
+    const auto& GetAnnotations()const{return _annotations;}
     bool HasTag(const string& tag)const{return tag=="Stock";}
     bool HasAnnotation(const string&) const;
     void AddAnnotation(string);
@@ -246,9 +307,10 @@ struct Scene{TagData tags;};
 struct Library{
     mutex m; Scene scene;
     static Library* GetSingleton(){static Library lib;return &lib;}
-    bool EditScene(const string& id,auto edit){
-        lock_guard guard{m}; if(id!="scene")return false;
-        edit(&scene);return true;
+    unsigned dirty=0;
+    optional<bool> EditSceneIfChanged(const string& id,auto edit){
+        lock_guard guard{m}; if(id!="scene")return nullopt;
+        const bool changed=edit(&scene);dirty+=changed;return changed;
     }
 };
 }
@@ -264,6 +326,7 @@ void test(){
         assert(!change("scene","Stock",add));
     }
     assert(!change("scene","missing",false));
+    assert(Registry::Library::GetSingleton()->dirty==0);
     auto& tags=Registry::Library::GetSingleton()->scene.tags;
     // Scene YAML restores the annotation vector as supplied, including duplicates.
     tags._annotations={"custom","Stock","custom"};
@@ -281,7 +344,75 @@ void test(){
         assert(first!=second);
     }
     assert(Registry::Library::GetSingleton()->scene.tags._annotations.empty());
+    assert(Registry::Library::GetSingleton()->dirty==4);
 } }
+namespace hud_sample {
+namespace RE {struct Actor { int id; };}
+namespace Thread {
+struct Instance {
+    struct Position {
+        struct Data{RE::Actor* actor; auto GetActor() const{return actor;}} data{};
+        uint32_t sampledInteractionMask{};
+        uint64_t sampledInteractionLayout{}, publishedHudLayout{};
+        optional<int32_t> hudSampleSequence;
+        float hudEnjoyment{};
+        optional<uint32_t> hudInteractionMask;
+    } pos;
+    uint64_t interactionLayout=1; int revision=1, reads=0, writes=0;
+    vector<bool> flags{true,false};
+    static auto GetInstance(Instance* instance){return instance;}
+    int GetSetupRevision()const{return revision;}
+    uint64_t GetInteractionLayout()const{return interactionLayout;}
+    auto GetPosition(RE::Actor* actor){return actor==pos.data.actor ? &pos : nullptr;}
+    uint32_t GetCurrentHudMask(Position&,bool = false);
+    void EnjBarsUpdateSlider(RE::Actor*,float value,string,uint32_t mask){
+        ++writes;pos.hudEnjoyment=value;pos.hudInteractionMask=mask;pos.publishedHudLayout=interactionLayout;
+    }
+};
+namespace Interaction {
+constexpr int kInterTypeCount=2;
+auto GetInteractionFlagsImpl(Instance* i,RE::Actor*,nullptr_t){++i->reads;return i->flags;}
+uint32_t InteractionMask(const vector<bool>& flags){return (flags[0]?1u:0u)|(flags[1]?2u:0u);}
+}
+''' + function(read('src/Thread/Thread.cpp'),'uint32_t Instance::GetCurrentHudMask(') + r'''
+}
+struct Alias {Thread::Instance* owningQuest; RE::Actor* actor;auto GetActorReference(){return actor;}};
+#define ALIASARGS Alias* a_alias
+#define QUESTARGS Thread::Instance* a_qst
+struct Access {
+    Thread::Instance* instance;
+    auto get() const {return instance;}
+    auto operator->() const {return instance;}
+    explicit operator bool() const {return instance!=nullptr;}
+};
+#define GET_INSTANCE(ret) Access instance{a_qst}; if (!instance) return ret
+''' + function(read('src/Papyrus/sslThreadModel.cpp'),'std::vector<bool> SampleActorInteractions(') + function(
+    read('src/Papyrus/sslThreadModel.cpp'),'void EnjBarsUpdateValue(') + r'''
+#undef GET_INSTANCE
+#undef QUESTARGS
+#undef ALIASARGS
+void test(){
+    RE::Actor actor{1},replacement{2};
+    Thread::Instance instance; instance.pos.data.actor=&actor;
+    Alias alias{&instance,&actor};
+    auto sample=[&](int n){return SampleActorInteractions(&instance,&actor,true,instance.revision,n);};
+    auto publish=[&](int revision,int n,bool refresh=false){EnjBarsUpdateValue(&alias,75.f,&actor,revision,n,refresh);};
+    sample(11);publish(1,11);
+    assert(instance.reads==1 && instance.writes==1 && instance.pos.hudInteractionMask==1);
+    sample(12);++instance.interactionLayout;instance.flags={false,true};publish(1,12);
+    assert(instance.reads==3 && instance.writes==2 && instance.pos.hudInteractionMask==2);
+    sample(13);sample(14);publish(1,13);
+    assert(instance.writes==2 && instance.pos.hudSampleSequence==14);
+    alias.actor=&replacement;publish(1,14);assert(instance.pos.hudSampleSequence==14);
+    alias.actor=&actor;instance.revision=2;sample(14);publish(1,14);
+    assert(instance.pos.hudSampleSequence==14);publish(2,14);assert(!instance.pos.hudSampleSequence);
+    // A completed effect can yield until a later collision frame in the same stage.
+    sample(15);const auto reads=instance.reads;instance.flags={true,false};publish(2,15,true);
+    assert(instance.reads==reads+1 && instance.pos.hudInteractionMask==1);
+    publish(2,15,true);assert(instance.reads==reads+1);  // late duplicate does not resample
+
+}
+}
 namespace voices {
 namespace RE {struct StaticFunctionTag{};using BSFixedString=string;}
 namespace Registry {using FixedStringCompare=less<string>;}
@@ -290,8 +421,12 @@ void test(){
     assert((OrderVoiceSlots(nullptr,{"Zulu","old","Zulu",""},{"","Alpha","Zulu","Alpha"})==vector<string>{"Zulu","Alpha"}));
     assert(OrderVoiceSlots(nullptr,{"Zulu"},{""}).empty());
 }}
-int main(){annotations::test();voices::test();grid::test();graph_test::test();ranking::test();offsets::test();queries::test();}
+int main(){hud_sample::test();nearest_furniture::test();annotations::test();voices::test();grid::test();graph_test::test();ranking::test();offsets::test();queries::test();}
 '''
+
+thread = read('src/Thread/Thread.cpp')
+for signature in ('void Instance::AdvanceScene(', 'bool Instance::SetActiveScene('):
+    assert '++interactionLayout;' in function(thread, signature)
 
 with tempfile.TemporaryDirectory(prefix='sexlab-scene-query-tests-') as temp:
     path = Path(temp)

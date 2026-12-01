@@ -5,6 +5,7 @@ thread scheduler, UI rendering, or legacy binary-layout emulation is claimed.
 """
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 
@@ -85,7 +86,7 @@ struct Library {
  static Library* GetSingleton() { static Library lib; return &lib; }
  const Scene* GetSceneById(const std::string&) { return &scene; }
  template<class F> void EditScene(const std::string&,F f) { f(&scene); }
- template<class F> void EditScene(const Scene* s,F f) { ++edits; f(const_cast<Scene*>(s)); }
+ template<class F> void EditSceneIfChanged(const Scene* s,F f) { if (f(const_cast<Scene*>(s))) ++edits; }
  int edits{};
 }; }
 struct SceneSelectPanel {
@@ -178,6 +179,12 @@ namespace Papyrus { struct Tracking : Singleton<Tracking> {
  void Load(SKSE::SerializationInterface*,uint32_t length){assert(length==0);++loads;}
  void Revert(SKSE::SerializationInterface*){}
 }; }
+namespace Papyrus::ActorLibrary {
+ inline int saves=0,loads=0,clears=0;
+ void SaveFxMutations(SKSE::SerializationInterface*){++saves;}
+ void LoadFxMutations(SKSE::SerializationInterface*,uint32_t length){assert(length==0);++loads;}
+ void ClearFxMutations(){++clears;}
+}
 namespace Thread::Collision { struct CollisionHandler { static void Clear(){} }; }
 namespace Thread { struct Instance { static void DiscardPlayerWeaponControl(){} }; }
 '''
@@ -229,6 +236,8 @@ int main(){
  tags.annotations={"first","second","third"};entry.annotations="first,second,third";
  std::snprintf(entry.annotBuf,sizeof(entry.annotBuf)," new-a, new-b, new-a ");
  panel.OnAnnotationSave(entry);assert((tags.annotations==std::vector<std::string>{"new-a","new-b"}));
+ std::snprintf(entry.annotBuf,sizeof(entry.annotBuf),"new-a,new-b");
+ panel.OnAnnotationSave(entry);assert(Registry::Library::GetSingleton()->edits==1);
  entry.annotBuf[0]='\0';panel.OnAnnotationSave(entry);assert(tags.annotations.empty());
  assert(Registry::Library::GetSingleton()->edits==2);
  RE::TESQuest q,other;Registry::Scene a,b;Registry::Stage s,t;
@@ -250,19 +259,29 @@ int main(){
  menu.blocked=menu.visible=true;Instance::instances.erase(&q);
  menu.RenderSceneGraphView();assert(menu.renders==1&&!menu.visible&&!menu.blocked&&!menu._graphOpen);
  SKSE::SerializationInterface out;Serialization::Serialize::SaveCallback(&out);
- assert(out.records.size()==3&&out.records[0].second==2&&out.records[1].second==1&&out.records[2].second==1);
+ assert(out.records.size()==4&&out.records[0].second==2&&out.records[1].second==1&&out.records[2].second==1);
+ assert(out.records[3].first==Serialization::Serialize::_FxMutations && out.records[3].second==1);
+ assert(Papyrus::ActorLibrary::saves==1);
  SKSE::SerializationInterface in;
  using S=Serialization::Serialize;
- in.records={{S::_Statistics,1},{S::_Statistics,2},{S::_Statistics,3},{S::_Tracking,1},{S::_Tracking,2}};
+ in.records={{S::_Statistics,1},{S::_Statistics,2},{S::_Statistics,3},{S::_Tracking,1},{S::_Tracking,2},{S::_FxMutations,1},{S::_FxMutations,2}};
  S::LoadCallback(&in);
  assert((Registry::Statistics::StatisticsData::GetSingleton()->loaded==std::vector<uint32_t>{1,2}));
- assert(Papyrus::Tracking::GetSingleton()->loads==1);
+ assert(Papyrus::Tracking::GetSingleton()->loads==1 && Papyrus::ActorLibrary::loads==1);
+ S::RevertCallback(&in);
+ assert(Papyrus::ActorLibrary::clears==1);
 }
 '''
 
 with tempfile.TemporaryDirectory(prefix='thread-review-') as directory:
     source, binary = Path(directory) / 'test.cpp', Path(directory) / 'test'
     source.write_text(code, encoding='utf-8')
-    subprocess.run([os.environ.get('CXX', 'g++'), '-std=c++20', '-D_GLIBCXX_DEBUG', '-Wno-multichar', str(source), '-o', str(binary)], check=True)
+    compiler = os.environ.get('CXX') or shutil.which('g++') or 'cl'
+    if Path(compiler).stem.lower() in ('cl', 'clang-cl'):
+        binary = binary.with_suffix('.exe')
+        flags = ['/nologo', '/std:c++latest', '/EHsc', '/utf-8', '/Fe:' + str(binary)]
+    else:
+        flags = ['-std=c++20', '-D_GLIBCXX_DEBUG', '-Wno-multichar', '-o', str(binary)]
+    subprocess.run([compiler, *flags, str(source)], cwd=directory, check=True)
     subprocess.run([str(binary)], check=True)
 print('PASS: T5 annotation replacement, T6 closest segments (8 cases + 10000 independent-reference samples), T7 graph ownership, T8 missing-instance gate, statistics/tracking version dispatch.')

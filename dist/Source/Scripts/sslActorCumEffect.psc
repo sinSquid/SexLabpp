@@ -21,6 +21,7 @@ sslActorLibrary Property ActorLib Auto
 ; count. Comparing two readings of SexLabUtil.GetCurrentGameRealTime() instead divides the whole game time
 ; by the current timescale, so every change of timescale moved the timer by hours
 float _lastGameTime
+GlobalVariable _timeScaleGlobal
 
 Event OnEffectStart(Actor TargetRef, Actor CasterRef)
 	If (!ActorLib)
@@ -67,16 +68,26 @@ Function UpdateTrackedFx(Actor targetRef)
 	float now = Utility.GetCurrentGameTime()
 	float last = _lastGameTime
 	_lastGameTime = now
-	float timescale = (Game.GetFormFromFile(0x3A, "Skyrim.esm") as GlobalVariable).GetValue()
-	If (timescale < 1.0)
-		timescale = 1.0
-	EndIf
 	int[] appliedTypes = StorageUtil.IntListToArray(targetRef, ActorLib.APPLIED_TEXTURE_LIST)
+	If (appliedTypes.Length == 0)
+		return
+	EndIf
+	If (!_timeScaleGlobal)
+		_timeScaleGlobal = Game.GetFormFromFile(0x3A, "Skyrim.esm") as GlobalVariable
+	EndIf
+	float timescale = 1.0
+	If (_timeScaleGlobal)
+		timescale = _timeScaleGlobal.GetValue()
+		If (timescale < 1.0)
+			timescale = 1.0
+		EndIf
+	EndIf
+	float durationLimit = sslSystemConfig.GetSettingFlt("fCumTimer")
 	int i = 0
 	While (i < appliedTypes.Length)
 		int appliedType = appliedTypes[i]
 		float appliedDuration = AccumulateAppliedSeconds(targetRef, appliedType, now, last, timescale)
-		If (appliedDuration > sslSystemConfig.GetSettingFlt("fCumTimer"))
+		If (appliedDuration > durationLimit)
 			ActorLib.RemoveCumFxLocked(targetRef, appliedType)
 		EndIf
 		i += 1

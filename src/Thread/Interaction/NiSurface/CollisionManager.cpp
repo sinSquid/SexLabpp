@@ -73,7 +73,11 @@ namespace Thread::Interaction::NiSurface
         if (!geometryReady) {
             return;
         }
-        const SKSE::stl::scope_exit clearFrames{ [this]() noexcept { frames.clear(); } };
+        const SKSE::stl::scope_exit clearFrames{ [this]() noexcept {
+            for (auto& position : positions)
+                position.pendingInteractions.clear();
+            frames.clear();
+        } };
         for (auto& position : positions) {
             frames.emplace_back(position);
         }
@@ -116,11 +120,7 @@ namespace Thread::Interaction::NiSurface
                 state.elapsed += std::max(a_delta, 0.0f);
             }
 
-            std::set<Interaction> detected{ frames[i].interactions.begin(), frames[i].interactions.end() };
-            std::set<Interaction> updated;
-            while (!detected.empty()) {
-                auto node = detected.extract(detected.begin());
-                auto& interaction = node.value();
+            for (auto& interaction : position.pendingInteractions) {
                 const auto key = std::tuple{ interaction.partner->GetFormID(), interaction.action, interaction.motionSource };
                 auto [where, inserted] = position.motionStates.try_emplace(key, ActorState::MotionState{ interaction.motion, interaction.motionScale });
                 auto& state = where->second;
@@ -141,9 +141,8 @@ namespace Thread::Interaction::NiSurface
                 }
                 state.elapsed = 0.0f;
                 interaction.velocity = state.velocity;
-                updated.insert(updated.end(), std::move(node));
             }
-            position.interactions = std::move(updated);
+            position.interactions.swap(position.pendingInteractions);
 
             std::erase_if(position.motionStates, [](const auto& a_entry) {
                 return a_entry.second.elapsed > MOTION_STATE_RETENTION;
@@ -162,7 +161,6 @@ namespace Thread::Interaction::NiSurface
 
     void Scene::DetectShaftInteractions(std::vector<ActorState::Frame>& a_frames, const ActorState::Frame& a_source)
     {
-        const auto stateLock = Instance::LockState();
         if (a_source.state.sex.any(Registry::Sex::Female)) {
             return;
         }
@@ -187,7 +185,6 @@ namespace Thread::Interaction::NiSurface
 
     void Scene::DetectVaginalInteractions(std::vector<ActorState::Frame>& a_frames, const ActorState::Frame& a_source)
     {
-        const auto stateLock = Instance::LockState();
         if (a_source.state.sex.any(Registry::Sex::Male)) {
             return;
         }
@@ -202,7 +199,6 @@ namespace Thread::Interaction::NiSurface
 
     void Scene::DetectGeneralInteractions(std::vector<ActorState::Frame>& a_frames, const ActorState::Frame& a_source)
     {
-        const auto stateLock = Instance::LockState();
         for (auto& target : a_frames) {
             if (a_source != target) {
                 target.DetectKissing(a_source);
@@ -214,6 +210,8 @@ namespace Thread::Interaction::NiSurface
 
     void Manager::OnFrameUpdate(float a_delta)
     {
+        if (!_hasScenes.load(std::memory_order_acquire) || Util::IsGamePausedOrFrozen())
+            return;
         const auto stateLock = Instance::LockState();
         std::scoped_lock lock{ _mutex };
         if (scenes.empty())
@@ -241,6 +239,10 @@ namespace Thread::Interaction::NiSurface
         const auto stateLock = Instance::LockState();
         try {
             std::scoped_lock lock{ _mutex };
+            // Publish the final list even if replacement construction or insertion throws.
+            const SKSE::stl::scope_exit publish{ []() noexcept {
+                _hasScenes.store(!scenes.empty(), std::memory_order_release);
+            } };
             const auto where = std::ranges::find(scenes, a_id, [](const auto& a_entry) { return a_entry.first; });
             if (where != scenes.end()) {
                 logger::info("NiSurface Interaction: Object with ID {:X} already registered; resetting NiSurface for scene", a_id);
@@ -272,8 +274,10 @@ namespace Thread::Interaction::NiSurface
             return;
         }
         scenes.erase(where);
-        if (scenes.empty())
+        if (scenes.empty()) {
+            _hasScenes.store(false, std::memory_order_release);
             Interface::SceneHUD::GetSingleton().DebugNodeDrawClear();
+        }
     }
 
 }  // namespace Thread::Interaction::NiSurface

@@ -62,8 +62,11 @@ namespace Thread::Interface
                     annotations.push_back(annotation);
             }
         }
-        Registry::Library::GetSingleton()->EditScene(e.scene, [&](Registry::Scene* scene) {
+        Registry::Library::GetSingleton()->EditSceneIfChanged(e.scene, [&](Registry::Scene* scene) {
+            if (scene->tags.GetAnnotations() == annotations)
+                return false;
             scene->tags.SetAnnotations(annotations);
+            return true;
         });
         e.annotations = trimmed;
     }
@@ -77,7 +80,9 @@ namespace Thread::Interface
         const auto* active = inst->GetActiveScene();
         auto* lib = Registry::Library::GetSingleton();
 
-        for (const auto* sc : inst->GetThreadScenes()) {
+        const auto scenes = inst->GetThreadScenes();
+        _entries.reserve(scenes.size());
+        for (const auto* sc : scenes) {
             SceneEntry e;
             e.scene = sc;
             e.id = sc->id;
@@ -115,18 +120,25 @@ namespace Thread::Interface
         if (a_filter.empty())
             return true;
         auto containsCaseInsensitive = [&](std::string_view a_text) {
-            return std::ranges::search(a_text, a_filter, {}, [](char a_character) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a_character))); }, [](char a_character) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a_character))); }).begin() != a_text.end();
+            return std::ranges::search(a_text, a_filter, {}, [](char a_character) { return static_cast<char>(std::tolower(static_cast<unsigned char>(a_character))); }).begin() != a_text.end();
         };
         return containsCaseInsensitive(a_entry.name) || containsCaseInsensitive(a_entry.tags) || containsCaseInsensitive(a_entry.author);
     }
 
-    void SceneSelectPanel::RebuildFilter()
+    void SceneSelectPanel::RebuildFilter(bool a_entriesChanged)
     {
-        _filteredIndices.clear();
-        const std::string_view filter{ _searchBuffer };
-        for (int i = 0; i < static_cast<int>(_entries.size()); ++i)
-            if (MatchesFilter(_entries[i], filter))
-                _filteredIndices.push_back(i);
+        std::string filter{ _searchBuffer };
+        std::ranges::transform(filter, filter.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (!a_entriesChanged && filter.starts_with(_lastFilter)) {
+            if (filter != _lastFilter)
+                std::erase_if(_filteredIndices, [&](int i) { return !MatchesFilter(_entries[i], filter); });
+        } else {
+            _filteredIndices.clear();
+            for (int i = 0; i < static_cast<int>(_entries.size()); ++i)
+                if (MatchesFilter(_entries[i], filter))
+                    _filteredIndices.push_back(i);
+        }
+        _lastFilter = std::move(filter);
     }
 
     // ── Render ────────────────────────────────────────────────────────────────
@@ -242,7 +254,7 @@ namespace Thread::Interface
         ImGuiMCP::SetNextItemWidth(searchAreaW);
         if (ImGuiMCP::InputTextWithHint("##slpp_smmSearch", "Tag or scene name...",
                 _searchBuffer, sizeof(_searchBuffer))) {
-            RebuildFilter();
+            RebuildFilter(false);
             _hoveredIndex = -1;
         }
 
@@ -254,7 +266,7 @@ namespace Thread::Interface
         if (searchInputHasFocus && _searchBuffer[0] != '\0' &&
             ImGuiMCP::IsKeyPressed(ImGuiMCP::ImGuiKey_Escape, false)) {
             _searchBuffer[0] = '\0';
-            RebuildFilter();
+            RebuildFilter(false);
             _hoveredIndex = -1;
         }
 

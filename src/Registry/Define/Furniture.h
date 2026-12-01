@@ -120,6 +120,7 @@ namespace Registry
         }
 
       private:
+        std::vector<FurnitureOffset> FindCoordinatesInBound(RE::TESObjectREFR* a_ref, REX::EnumSet<FurnitureType::Value> a_filter, const Coordinate* a_center) const;
         std::vector<FurnitureOffset> data;
     };
 

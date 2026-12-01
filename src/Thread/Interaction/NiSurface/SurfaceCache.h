@@ -22,6 +22,7 @@ namespace Thread::Interaction::NiSurface::Geometry
             std::uint16_t vertex;
             RE::NiPoint3 local;
             std::vector<Influence> influences;
+            float totalWeight{ 0.0f };
         };
 
         struct Landmark
@@ -134,7 +135,7 @@ namespace Thread::Interaction::NiSurface::Geometry::Detail
     };
 
     void HashValue(std::uint64_t& a_hash, std::uint64_t a_value);
-    std::uint64_t GetBipedSignature(RE::Actor* a_actor);
+    std::uint64_t GetBipedSignature(RE::Actor* a_actor, std::optional<std::uint64_t>& a_signature);
     std::string NormalizeAssetPath(std::string_view a_path);
     std::string MakeAssetTopologyKey(std::string_view a_modelPath, std::string_view a_geometryName, std::string_view a_shapeName);
     std::string MakeShaftSelectionKey(std::string_view a_modelPath, std::string_view a_baseName);

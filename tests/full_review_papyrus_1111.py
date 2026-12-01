@@ -54,6 +54,48 @@ def event(name, function, env, occurrence=0):
 
 
 class PapyrusReviewRegressions(unittest.TestCase):
+    def test_alias_samples_flags_before_calculation_and_publishes_only_final_value(self):
+        alias = source('sslActorAlias')
+        i = alias.index('Actor sampledActor = _ActorRef')
+        block = alias[i:alias.index('int strength = CalcReaction()', i)]
+        block = block.replace('_FullEnjoyment as float', 'float(_FullEnjoyment)')
+        for paused, enabled in ((False, True), (True, True), (False, False)):
+            with self.subTest(paused=paused, enabled=enabled):
+                calls = []
+                flags = Array([True, False, True])
+                def sample(actor, capture, revision, sequence):
+                    calls.append(('sample', actor, capture, revision, sequence))
+                    return flags
+                env = dict(_ActorRef='actor', _FullEnjoyment=79, _bEnjEnabled=enabled,
+                           _hudSampleSequence=0, _Thread=NS(SetupRevision=42, EnjoymentPaused=paused, SampleActorInteractions=sample),
+                           EnjBarsUpdateValue=lambda *args:calls.append(('display', *args)))
+                def calculate():
+                    self.assertIs(env['_CurrentInteractions'], flags)
+                    calls.append(('calculate',))
+                    env['_FullEnjoyment'] = 82
+                env['UpdateEffectiveEnjoymentCalculations'] = calculate
+                engine['execute'](block, env)
+                expected = [('sample','actor',enabled,42 if enabled else 0,1 if enabled else 0)]
+                if enabled and not paused:
+                    expected.extend([('calculate',),('display',82.0,'actor',42,1,False)])
+                self.assertEqual(calls,expected)
+
+    def test_hud_refresh_after_completed_effect_but_not_throttled_attempt(self):
+        text = source('sslActorAlias')
+        update = text[text.index('Actor sampledActor = _ActorRef'):text.index('int strength = CalcReaction()', text.index('Actor sampledActor = _ActorRef'))]
+        for completed in (False, True):
+            seen = []
+            env = dict(_ActorRef='actor', _FullEnjoyment=100, _OrgasmCount=1, _bEnjEnabled=True,
+                       _hudSampleSequence=2, _Thread=NS(SetupRevision=9, EnjoymentPaused=False,
+                                                       SampleActorInteractions=lambda *args:Array([True])),
+                       UpdateEffectiveEnjoymentCalculations=lambda:None,
+                       EnjBarsUpdateValue=lambda *args:seen.append(args))
+            def effect():
+                env['_OrgasmCount'] += int(completed)
+            env['DoOrgasm'] = effect
+            engine['execute'](update.replace('_FullEnjoyment as float', 'float(_FullEnjoyment)'), env)
+            self.assertEqual(seen, [(100.,'actor',9,3,completed)])
+
     def test_player_movement_release_does_not_wait_for_camera(self):
         player = object()
         for mode, expected in ((0, {}), (1, dict(abFighting=False, abCamSwitch=False,
@@ -157,6 +199,7 @@ class PapyrusReviewRegressions(unittest.TestCase):
                 alias = NS(InitiateUndressing=lambda: True,
                            ReadyActor=lambda *a: effects.append('ready'))
                 env = dict(SetupRevision=5, aiRevision=5, _Positions=Array([actor]), ActorAlias=Array([alias]),
+                           _startupTimingEnabled=False,
                            IsCurrentPreparation=lambda rev: rev == state['revision'] and state['phase'] == 'Making_M',
                            HasPlayer=False, Config=NS(ShowInMap=False), PlayerRef=None, CenterRef=None,
                            GetActiveScene=lambda: 'scene', STATE_PLAYING='Animating',

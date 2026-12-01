@@ -460,15 +460,10 @@ sslBaseVoice[] function GetSlots(int page = 1, int perpage = 125)
 	if page > PageCount(perpage) || page < 1
 		return sslUtility.VoiceArray(0)
 	endIf
-	int n
-	sslBaseVoice[] PageSlots
-	if page == PageCount(perpage)
-		n = Slotted
-		PageSlots = sslUtility.VoiceArray((Slotted - ((page - 1) * perpage)))
-	else
-		n = page * perpage
-		PageSlots = sslUtility.VoiceArray(perpage)
-	endIf
+	int first = (page - 1) * perpage
+	int remaining = PapyrusUtil.ClampInt(Slotted - first, 0, perpage)
+	int n = first + remaining
+	sslBaseVoice[] PageSlots = sslUtility.VoiceArray(remaining)
 	int i = PageSlots.Length
 	while i
 		i -= 1

@@ -356,6 +356,10 @@ def statistics():
     for limit,expected in [(0,[]),(1,['b']),(3,['b','c','a']),(5,['b','c','a'])]:
         result,_=execute(body('sslActorStats','MostUsedPlayerSexPartners'),dict(common,MaxActors=limit,SexLabStatistics=native,Game=NS(GetPlayer=lambda:1)))
         assert result==expected,(limit,result)
+    singular,_=execute(body('sslActorStats','MostUsedPlayerSexPartner'),dict(common,
+        SexLabStatistics=NS(GetMostFrequentEncounterPartner=lambda player:'first' if player==1 else None),
+        Game=NS(GetPlayer=lambda:1)))
+    assert singular=='first'
     writes=[]
     execute(body('sslActorStats','SetFloat'),dict(ActorRef=1,Stat='TimeSpent',Value=2.5,SkillNames=lambda:Array(['TimeSpent']),
         SetLegacyStatistic=lambda actor,index,value:writes.append(value),SetStat=lambda *a:None))

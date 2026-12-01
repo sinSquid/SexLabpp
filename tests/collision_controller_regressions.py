@@ -30,8 +30,10 @@ def function(signature):
 
 code = r'''
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <mutex>
+#include <shared_mutex>
 #include <vector>
 #include <cstdint>
 #include <iostream>
@@ -104,12 +106,15 @@ struct CollisionHandler {
  static void RestoreRigidBodyPhysics(RE::Actor*);
  static void RestoreRigidBodyPhysics(RE::FormID);
  static void Clear();
+ static void AddActor(RE::FormID);
+ static bool HasActor(RE::FormID);
  static void RemoveActor(RE::FormID);
  static void SetFootIKEnabled(RE::Actor*,bool) {}
  static bool ApplyControllerLock(RE::Actor*);
  static void Hook_ApplyMovementDelta(RE::Actor*,float);
+ static inline std::atomic_bool _hasActors{false};
  static inline std::vector<RE::FormID> _cache;
- static inline std::mutex _mutex;
+ static inline std::shared_mutex _mutex;
  static inline int moved = 0;
  static inline auto _originalApplyMovementDelta = [](RE::Actor*,float) { ++moved; };
  static void ConfigureControllerForNoCollision(RE::bhkCharacterController*) {}
@@ -128,6 +133,8 @@ else:
     code += 'void restorePhysics(RE::Actor* actor) { CollisionHandler::RestoreRigidBodyPhysics(actor); }'
 if not args.baseline_ref:
     code += function('void CollisionHandler::Clear(')
+    code += function('void CollisionHandler::AddActor(')
+    code += function('bool CollisionHandler::HasActor(')
     code += function('void CollisionHandler::RemoveActor(')
     code += function('bool CollisionHandler::ApplyControllerLock(')
     code += function('void CollisionHandler::Hook_ApplyMovementDelta(')
@@ -181,17 +188,33 @@ void testUnresolvedActorCleanup() {
     RE::Process process{RE::Pointer<RE::bhkCharacterController>{&orphan}};
     RE::Actor actor{756,&process};
     CollisionHandler::_cache={actor.id};
+    CollisionHandler::_hasActors = true;
     CollisionHandler::DisableRigidBodyPhysics(&actor);
     if (clear) CollisionHandler::Clear();
     else CollisionHandler::RemoveActor(actor.id);
     assert(orphan.flags.underlying()==2);
     assert(body.motion.inertiaAndMassInv.quad.m128_f32[3]==.03f && body.motion.gravityFactor==.3f);
     assert(!physicsStates.contains(actor.id));
+    assert(!CollisionHandler::_hasActors);
   }
 }
 void testMovementFallback() {
   RE::Actor actor{23,nullptr};
-  CollisionHandler::_cache = {actor.id};
+  CollisionHandler::_cache.clear();
+  CollisionHandler::_hasActors = false;
+  CollisionHandler::Hook_ApplyMovementDelta(&actor, 1.0f);
+  assert(CollisionHandler::moved==1 && physicsStates.empty());
+  CollisionHandler::moved=0;
+  CollisionHandler::AddActor(actor.id);
+  CollisionHandler::AddActor(actor.id);
+  CollisionHandler::AddActor(369);
+  assert(CollisionHandler::_cache.size()==2 && CollisionHandler::HasActor(actor.id));
+  CollisionHandler::RemoveActor(actor.id);
+  assert(!CollisionHandler::HasActor(actor.id) && CollisionHandler::HasActor(369));
+  CollisionHandler::RemoveActor(369);
+  assert(!CollisionHandler::_hasActors);
+  CollisionHandler::AddActor(actor.id);
+  assert(CollisionHandler::_hasActors);
   CollisionHandler::Hook_ApplyMovementDelta(&actor, 1.0f);
   assert(CollisionHandler::moved==1);
   RE::Process process{};

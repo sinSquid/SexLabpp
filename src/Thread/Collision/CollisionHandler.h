@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <shared_mutex>
 #include <vector>
 
@@ -37,6 +38,8 @@ namespace Thread::Collision
         static inline REL::Relocation<decltype(IsCollisionEnabled)> _IsCollisionEnabled;
         static inline REL::Relocation<decltype(Hook_ApplyMovementDelta)> _originalApplyMovementDelta;
 
+        // Writers publish under _mutex. Only an empty cache bypasses the locked path.
+        static inline std::atomic_bool _hasActors{ false };
         static inline std::vector<RE::FormID> _cache;
         static inline std::shared_mutex _mutex;
     };

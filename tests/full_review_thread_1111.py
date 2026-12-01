@@ -56,8 +56,8 @@ class ThreadReviewRegressions(unittest.TestCase):
         read = function(file, 'void SceneSelectPanel::RebuildEntries(')
         self.assertLess(read.index('lib->ReadScene(sc,'), read.index('scene->tags.GetAnnotations()'))
         edit = function(file, 'void SceneSelectPanel::OnAnnotationSave(')
-        self.assertEqual(edit.count('->EditScene('), 1)
-        self.assertIn('EditScene(e.scene,', edit)
+        self.assertEqual(edit.count('->EditSceneIfChanged('), 1)
+        self.assertIn('EditSceneIfChanged(e.scene,', edit)
         self.assertIn('SetAnnotations(annotations)', edit)
 
     def test_choice_is_bound_to_session_scene_and_stage(self):
@@ -169,6 +169,28 @@ class ThreadReviewRegressions(unittest.TestCase):
         for name in ('void FurnSelectMenu::Render()', 'FurnSelectMenu::Open(', 'void FurnSelectMenu::Close('):
             body = function('src/Thread/Interface/FurnSelectMenu.cpp', name)
             self.assertLess(body.index('Instance::LockState()'), body.index('_mutex'))
+
+    def test_hud_keeps_live_flags_and_only_refreshes_visible_scene_lists(self):
+        hud = 'src/Thread/Interface/SceneHUD.cpp'
+        lookup = function(hud, 'SceneHUD::GetThreadModelScript()')
+        self.assertLess(lookup.index('return _threadScript'), lookup.index('GetScriptObject'))
+        render = function(hud, 'void SceneHUD::Render()')
+        self.assertEqual(render.count('GetThreadModelScript()'), 1)
+        self.assertNotIn('instance->GetThreadProperty', render)
+        self.assertIn('GetTrivialProperty<bool>(model, "ElementUI_EnjBars")', render)
+        rebuild = function(hud, 'void SceneHUD::RebuildSceneList()')
+        self.assertLess(rebuild.index('_activePanel != PanelId::kSceneSelect'), rebuild.index('RebuildEntries'))
+        opened = function('src/Thread/Interface/Elements/SceneSelectPanel.cpp', 'void SceneSelectPanel::Open(')
+        self.assertLess(opened.index('RebuildEntries'), opened.index('RebuildFilter'))
+
+    def test_debug_draw_ignores_hidden_and_external_huds_but_publishes_empty_frame(self):
+        hud = 'src/Thread/Interface/SceneHUD.cpp'
+        enabled = function(hud, 'bool SceneHUD::IsDebugNodeDrawEnabled()')
+        self.assertLess(enabled.index('!_elements || !_renderEnabled || _externalSceneSelect'),
+                        enabled.index('GetThreadInstance()'))
+        frame = function('src/Thread/Interaction/NiSurface/CollisionManager.cpp', 'void Manager::OnFrameUpdate(')
+        self.assertLess(frame.index('DebugNodeDrawBeginFrame()'),frame.index('IsDebugNodeDrawEnabled()'))
+        self.assertLess(frame.index('UpdateInteractions(a_delta, drawNodes'),frame.index('DebugNodeDrawPublish()'))
 
     def test_bar_layout_interval_is_valid_at_supported_scales(self):
         layout = function('src/Thread/Interface/Elements/EnjBarsOverlay.cpp', 'EnjBarsOverlay::Layout EnjBarsOverlay::GetLayout(')

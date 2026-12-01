@@ -37,7 +37,10 @@ class ThreadRepairRegressions(unittest.TestCase):
     def test_offset_refresh_resolves_current_actor_slot(self):
         text = function('src/Thread/Interface/Elements/OffsetAdjustPanel.cpp', 'void OffsetAdjustPanel::RefreshValues(')
         self.assertIn('actor->GetFormID() == a_target.formId', text)
-        self.assertLess(text.index('GetActors()'), text.index('stage->positions[a_target.positionIndex]'))
+        batch = function('src/Thread/Interface/Elements/OffsetAdjustPanel.cpp', 'void OffsetAdjustPanel::RefreshStageOffsets(')
+        self.assertLess(batch.index('GetActors()'), batch.index('ReadScene(scene,'))
+        self.assertLess(batch.index('ReadScene(scene,'), batch.index('RefreshValues(target,'))
+        self.assertIn('stage->positions[a_target.positionIndex]', text)
         self.assertIn('a_target.draggingAxis.reset()', text)
         self.assertIn('a_target.axes = {}', text)
         # A displayed actor follows its form ID through every permutation;
@@ -58,11 +61,15 @@ class ThreadRepairRegressions(unittest.TestCase):
         restore = function('src/Thread/Collision/CollisionHandler.cpp', 'void CollisionHandler::RestoreRigidBodyPhysics(')
         self.assertNotIn('SetMassInv(1.0f)', restore)
         self.assertNotIn('gravityFactor = 1.0f', restore)
-        self.assertIn('state.massInverse', restore)
-        self.assertIn('state.gravityFactor', restore)
-        self.assertIn('state.controller.get() != controller', restore)
+        captured_body = function('src/Thread/Collision/CollisionHandler.cpp', 'void RestoreCapturedBody(')
+        captured_controller = function('src/Thread/Collision/CollisionHandler.cpp', 'void RestoreCapturedController(')
+        self.assertIn('RestoreCapturedBody(where->second)', restore)
+        self.assertIn('RestoreCapturedController(where->second)', restore)
+        self.assertIn('a_state.massInverse', captured_body)
+        self.assertIn('a_state.gravityFactor', captured_body)
+        self.assertIn('a_state.controller.get()', captured_controller)
         self.assertIn('kOwnedControllerFlags', code)
-        self.assertIn('state.rigidBody.get() == body', restore)
+        self.assertIn('a_state.rigidBody.get()', captured_body)
 
     def test_first_snapshot_survives_repeat_disable_and_new_controller(self):
         code = source('src/Thread/Collision/CollisionHandler.cpp')
@@ -88,9 +95,9 @@ class ThreadRepairRegressions(unittest.TestCase):
 
     def test_clear_restores_entries_before_erasing_cache(self):
         code = function('src/Thread/Collision/CollisionHandler.cpp', 'void CollisionHandler::Clear()')
-        self.assertIn('RestoreRigidBodyPhysics(actor)', code)
+        self.assertIn('RestoreRigidBodyPhysics(id)', code)
         self.assertIn('SetFootIKEnabled(actor, true)', code)
-        self.assertLess(code.index('RestoreRigidBodyPhysics(actor)'), code.index('_cache.clear()'))
+        self.assertLess(code.index('RestoreRigidBodyPhysics(id)'), code.index('_cache.clear()'))
         remove = function('src/Thread/Collision/CollisionHandler.cpp', 'void CollisionHandler::RemoveActor(')
         self.assertIn('physicsStates.erase(a_actor)', remove)
 

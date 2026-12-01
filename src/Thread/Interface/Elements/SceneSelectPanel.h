@@ -15,7 +15,7 @@ namespace Thread::Interface
         void Close();
         void Render(SceneHUD& a_hud);
         void RebuildEntries(SceneHUD& a_hud);
-        void RebuildFilter();
+        void RebuildFilter(bool a_entriesChanged = true);
 
       private:
         struct SceneEntry
@@ -41,6 +41,7 @@ namespace Thread::Interface
         int _hoveredIndex{ -1 };
         float _infoCardY{ 0.0f };
 
+        std::string _lastFilter;
         std::vector<int> _filteredIndices;
     };
 }

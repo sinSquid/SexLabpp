@@ -2,6 +2,7 @@
 
 #include "Registry/Library.h"
 #include "Registry/Util/RayCast/Offsets.h"
+#include "Thread/Interaction/Interaction.h"
 #include "Thread/Interface/SceneHUD.h"
 #include "Thread/Interface/FurnSelectMenu.h"
 #include "Thread/Interface/StageSelectMenu.h"
@@ -100,6 +101,7 @@ namespace Thread
                         pendingInstances.emplace_back(std::move(instance));
                     } else {
                         instances.emplace_back(std::move(instance));
+                        _needsFrameUpdate.store(true, std::memory_order_release);
                     }
                     created->wasPublished = true;
                 }
@@ -207,6 +209,7 @@ namespace Thread
         }
         fixedLengthTimer.state = FixedLengthTimer::State::Stopped;
         activeStage = a_nextStage;
+        ++interactionLayout;
         ReleaseAnimations();
         pendingAnimations.clear();
         pendingAnimations.reserve(activeAssignment->size());
@@ -260,6 +263,7 @@ namespace Thread
             scene->furnitureOffset.Apply(baseCoordinates);
         });
         activeAssignment = assignments.begin();
+        ++interactionLayout;
 
         if (auto* sceneHUD = Interface::SceneHUD::GetSingleton().GetForThread(linkedQst))
             sceneHUD->RebuildSceneList();
@@ -272,7 +276,7 @@ namespace Thread
         return scenes[a_type];
     }
 
-    std::vector<const Registry::Scene*> Instance::GetThreadScenes()
+    std::span<const Registry::Scene* const> Instance::GetThreadScenes() const
     {
         for (auto&& sceneVec : scenes) {
             if (std::ranges::contains(sceneVec, activeScene)) {
@@ -384,9 +388,10 @@ namespace Thread
         // scene/furniture offset
         if (actorFormId == 0) {
             baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
-            Registry::Library::GetSingleton()->EditScene(activeScene, [&](Registry::Scene* scene) {
-                scene->furnitureOffset.SetOffset(value, axis);
+            Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Scene* scene) {
+                const bool changed = scene->furnitureOffset.SetOffset(value, axis);
                 scene->furnitureOffset.Apply(baseCoordinates);
+                return changed;
             });
             RealignActors();
 
@@ -398,18 +403,19 @@ namespace Thread
                 return;
             const auto posIdx = static_cast<size_t>(std::distance(activeAssignment->begin(), it));
 
-            Registry::Library::GetSingleton()->EditScene(activeScene, [&](Registry::Scene* scene) {
-                if (Instance::GetThreadProperty<bool>("VarUI_AdjustStage")) {
-                    auto* stage = const_cast<Registry::Stage*>(scene->GetStageByID(activeStage->id));
-                    if (stage && posIdx < stage->positions.size())
-                        stage->positions[posIdx].offset.SetOffset(value, axis);
-                } else {
-                    scene->ForEachStage([&](Registry::Stage* st) {
-                        if (posIdx < st->positions.size())
-                            st->positions[posIdx].offset.SetOffset(value, axis);
-                        return false;
-                    });
+            const bool stageOnly = GetThreadProperty<bool>("VarUI_AdjustStage");
+            Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Scene* scene) {
+                if (stageOnly) {
+                    auto* stage = scene->GetStageByID(activeStage->id);
+                    return stage && posIdx < stage->positions.size() && stage->positions[posIdx].offset.SetOffset(value, axis);
                 }
+                bool changed = false;
+                scene->ForEachStage([&](Registry::Stage* stage) {
+                    if (posIdx < stage->positions.size())
+                        changed |= stage->positions[posIdx].offset.SetOffset(value, axis);
+                    return false;
+                });
+                return changed;
             });
             UpdatePlacement(*it);
         }
@@ -419,18 +425,19 @@ namespace Thread
     {
         if (!activeScene || !activeStage)
             return;
-        Registry::Library::GetSingleton()->EditScene(activeScene, [&](Registry::Scene* scene) {
+        Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Scene* scene) {
+            bool changed = false;
             if (hasFurn) {
-                scene->furnitureOffset.ResetOffset();
+                changed = scene->furnitureOffset.ResetOffset();
                 baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
                 scene->furnitureOffset.Apply(baseCoordinates);
             }
-            scene->ForEachStage([](Registry::Stage* stage) {
-                for (auto&& pos : stage->positions) {
-                    pos.offset.ResetOffset();
-                }
+            scene->ForEachStage([&](Registry::Stage* stage) {
+                for (auto&& pos : stage->positions)
+                    changed |= pos.offset.ResetOffset();
                 return false;
             });
+            return changed;
         });
         for (size_t i = 0; i < activeAssignment->size(); i++) {
             ReassertPlacement(i, true);
@@ -619,10 +626,27 @@ namespace Thread
             sceneHUD->UpdateHighlightedPartner(a_partner);
     }
 
-    void Instance::EnjBarsUpdateSlider(RE::Actor* a_position, float a_enjoyment, RE::BSFixedString a_interactions)
+    uint32_t Instance::GetCurrentHudMask(Position& a_position, bool a_refreshContacts)
     {
+        if (a_refreshContacts || a_position.sampledInteractionLayout != interactionLayout) {
+            const auto flags = Interaction::GetInteractionFlagsImpl(this, a_position.data.GetActor(), nullptr);
+            a_position.sampledInteractionMask = Interaction::InteractionMask(flags);
+            a_position.sampledInteractionLayout = interactionLayout;
+        }
+        return a_position.sampledInteractionMask;
+    }
+
+    void Instance::EnjBarsUpdateSlider(RE::Actor* a_position, float a_enjoyment, RE::BSFixedString a_interactions, std::optional<uint32_t> a_mask)
+    {
+        auto* position = a_position ? GetPosition(a_position) : nullptr;
+        if (!position)
+            return;
+        position->hudEnjoyment = a_enjoyment;
+        position->hudInteractionText = a_interactions;
+        position->hudInteractionMask = a_mask;
+        position->publishedHudLayout = interactionLayout;
         if (auto* sceneHUD = Interface::SceneHUD::GetSingleton().GetForThread(linkedQst))
-            sceneHUD->UpdateEnjoyment(a_position, a_enjoyment, a_interactions);
+            sceneHUD->UpdateEnjoyment(a_position, a_enjoyment, a_interactions, a_mask);
     }
 
     void Instance::RegisterRaiseEnjAttempt(RE::Actor* a_position, float a_nextTimeCycle)

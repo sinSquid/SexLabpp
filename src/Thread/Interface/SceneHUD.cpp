@@ -234,6 +234,16 @@ namespace Thread::Interface
         return RE::BSEventNotifyControl::kContinue;
     }
 
+    Script::ObjectPtr SceneHUD::GetThreadModelScript() const
+    {
+        const auto stateLock = Instance::LockState();
+        // sslThreadController inherits the model properties. Legacy model-only quests
+        // can still be rendered without binding a controller for UI callbacks.
+        if (_threadScript || !_linkedThread)
+            return _threadScript;
+        return Script::GetScriptObject(_linkedThread, "sslThreadModel");
+    }
+
     void SceneHUD::Render()
     {
         const auto stateLock = Instance::LockState();
@@ -247,17 +257,21 @@ namespace Thread::Interface
         if (!instance)
             return;
 
-        if (!_externalSceneSelect && instance->GetThreadProperty<bool>("ElementUI_AnimSpeed"))
-            _elements->animSpeedOverlay.Render(*this);
+        if (!_externalSceneSelect) {
+            const auto model = GetThreadModelScript();
+            if (model) {
+                if (Script::GetTrivialProperty<bool>(model, "ElementUI_AnimSpeed"))
+                    _elements->animSpeedOverlay.Render(*this);
 
-        if (!_externalSceneSelect && instance->GetThreadProperty<bool>("ElementUI_EnjBars") &&
-            instance->GetThreadProperty<bool>("VarUI_SeparateOrgasm") &&
-            instance->GetThreadProperty<bool>("VarUI_HasPlayer")) {
-            _elements->enjoymentBarsOverlay.Render(*this);
+                if (Script::GetTrivialProperty<bool>(model, "ElementUI_EnjBars") &&
+                    Script::GetTrivialProperty<bool>(model, "VarUI_SeparateOrgasm") &&
+                    Script::GetTrivialProperty<bool>(model, "VarUI_HasPlayer"))
+                    _elements->enjoymentBarsOverlay.Render(*this);
+
+                if (Script::GetTrivialProperty<bool>(model, "ElementUI_DebugNodeDraw"))
+                    _elements->debugNodeDraw.Render(*this);
+            }
         }
-
-        if (!_externalSceneSelect && instance->GetThreadProperty<bool>("ElementUI_DebugNodeDraw"))
-            _elements->debugNodeDraw.Render(*this);
 
         if (!_focused)
             return;
@@ -452,11 +466,11 @@ namespace Thread::Interface
             _elements->enjoymentBarsOverlay.UpdateHighlightedPartner(a_partner);
     }
 
-    void SceneHUD::UpdateEnjoyment(RE::Actor* a_actor, float a_enjoyment, RE::BSFixedString a_interactions)
+    void SceneHUD::UpdateEnjoyment(RE::Actor* a_actor, float a_enjoyment, RE::BSFixedString a_interactions, std::optional<uint32_t> a_mask)
     {
         const auto stateLock = Instance::LockState();
         if (_elements)
-            _elements->enjoymentBarsOverlay.UpdateSlider(a_actor, a_enjoyment, a_interactions);
+            _elements->enjoymentBarsOverlay.UpdateSlider(a_actor, a_enjoyment, a_interactions, a_mask);
     }
 
     void SceneHUD::RegisterRaiseEnjoymentAttempt(RE::Actor* a_actor, float a_nextTimeCycle)
@@ -481,7 +495,8 @@ namespace Thread::Interface
     void SceneHUD::RebuildSceneList()
     {
         const auto stateLock = Instance::LockState();
-        if (!_elements)
+        // Open() rebuilds both entries and filter from the current scene list.
+        if (!_elements || _activePanel != PanelId::kSceneSelect)
             return;
         _elements->sceneSelectPanel.RebuildEntries(*this);
         _elements->sceneSelectPanel.RebuildFilter();
@@ -490,10 +505,11 @@ namespace Thread::Interface
     bool SceneHUD::IsDebugNodeDrawEnabled() const
     {
         const auto stateLock = Instance::LockState();
-        if (!_elements)
+        if (!_elements || !_renderEnabled || _externalSceneSelect)
             return false;
         auto instance = GetThreadInstance();
-        return instance && instance->GetThreadProperty<bool>("ElementUI_DebugNodeDraw");
+        const auto model = instance ? GetThreadModelScript() : nullptr;
+        return model && Script::GetTrivialProperty<bool>(model, "ElementUI_DebugNodeDraw");
     }
 
     void SceneHUD::DebugNodeDrawBeginFrame()

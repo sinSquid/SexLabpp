@@ -18,9 +18,15 @@ source = (subprocess.check_output(['git', 'show', f'{args.baseline_ref}:{path}']
 source = '\n'.join(line for line in source.splitlines() if not line.startswith('#include'))
 header = (ROOT / 'src/Thread/Interaction/Interaction.h').read_text(encoding='utf-8').replace('#pragma once', '')
 
+model_source = (ROOT/'src/Papyrus/sslThreadModel.cpp').read_text(encoding='utf-8')
+batch_impl = model_source[model_source.index('    float CalcInteractionFactorImpl('):
+                          model_source.index('    RE::BSFixedString GetInteractionStringImpl(')]
+start = model_source.index('            bool MarshallAndDispatch(', model_source.index('void RegisterInteractionFactor('))
+dispatch = model_source[start:model_source.index('        };', start)]
 code = r'''
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cassert>
 #include <cstdint>
 #include <functional>
@@ -70,7 +76,9 @@ struct ActorState {
 struct Size { float length=0,radius=0; };
 struct Scene {
     std::vector<ActorState> positions;
+    mutable int visits=0;
     bool VisitPositions(const std::function<bool(const ActorState&)>& visit) const {
+        ++visits;
         for(const auto& p:positions) if(visit(p)) return true;
         return false;
     }
@@ -91,6 +99,8 @@ public:
     std::vector<RE::Actor*> actors;
     ActiveScene active;
     Stage stage;
+    struct Access {Instance* instance; Instance* get()const{return instance;}};
+    static Access GetInstance(Instance* instance){return {instance};}
     auto GetInstanceNiSurface() { return ni; }
     bool HasInstanceNiSurface() { return bool(ni); }
     void UnregisterInstanceNiSurface() { ni.reset(); }
@@ -100,7 +110,65 @@ public:
 };
 }
 '''+header+'\n'+source+r'''
+#define QUESTARGS Thread::Instance* a_qst
+namespace SystemConfig {
+float GetEnjoymentFactor(void*, int32_t i){return i>=0&&i<27 ? (5.f-i*.875f) : 0.f;}
+}
+'''+batch_impl+r'''
+namespace dispatchFixture {
+namespace RE { using VMStackID=uint32_t; namespace BSScript {
+namespace Internal { struct VirtualMachine {}; }
+struct StackFrame {};
+struct Type { std::string name; };
+struct Object {Type* type; const Type* GetTypeInfo()const{return type;}};
+struct Variable {
+    Object* self=nullptr; float value=0;
+    bool IsObject()const{return self!=nullptr;}
+    Object* GetObject()const{return self;}
+    void SetFloat(float f){value=f;}
+};
+}}
+struct Binding {
+    virtual bool MarshallAndDispatch(RE::BSScript::Variable&,RE::BSScript::Internal::VirtualMachine&,
+        RE::VMStackID,RE::BSScript::Variable& result,const RE::BSScript::StackFrame&)const {
+        result.SetFloat(7.5f);return true;
+    }
+};
+struct Production : Binding {
+'''+dispatch+r'''
+};
+void check(){
+    Production binding; RE::BSScript::Internal::VirtualMachine vm; RE::BSScript::Variable result;
+    for(const std::string name:{"sslThreadController","sslThreadModel","CustomController","Quest",""}){
+        RE::BSScript::Type type{name};RE::BSScript::Object object{&type};
+        RE::BSScript::Variable self{name.empty()?nullptr:&object};
+        assert(binding.MarshallAndDispatch(self,vm,1,result,{}));
+        assert(result.value==((name=="sslThreadModel"||name=="sslThreadController") ? 7.5f : -1.f));
+    }
+}
+}
+void compareBatch(Thread::Instance* scene, RE::Actor* actor, const std::vector<bool>& flags){
+    using namespace Thread::Interaction;
+    float expected=.25f;
+    for(size_t i=0;i<flags.size();++i){
+        if(!flags[i])continue;
+        float multiplier=1.5f;
+        if(scene && scene->HasInstanceNiSurface()){
+            const float speed=std::abs(GetInteractionVelocityImpl(scene,actor,nullptr,static_cast<int32_t>(i)));
+            multiplier=std::clamp(1.f+speed/(speed+10.f),1.f,4.f);
+        }
+        expected+=(.25f+SystemConfig::GetEnjoymentFactor(nullptr,static_cast<int32_t>(i))/5.f)*multiplier;
+    }
+    if(scene && scene->ni)scene->ni->visits=0;
+    assert(CalcInteractionFactorImpl(scene,actor,flags)==expected);
+    if(scene && scene->ni){
+        const bool any=std::ranges::find(flags,true)!=flags.end();
+        assert(scene->ni->visits==static_cast<int>(actor && any));
+    }
+}
+
 int main() {
+    dispatchFixture::check();
     using namespace Thread::Interaction;
     RE::Node rootA,rootB,rootC,node;
     RE::Actor human{1,&rootA},creature{2,&rootB},third{3,&rootC};
@@ -154,12 +222,46 @@ int main() {
     creature.root=&rootB;
     // Native contacts survive merging and take precedence over the lack of tags.
     humanPos.interactions.push_back({{&third},static_cast<int>(CType::Vaginal),3.5f});
+    instance.ni->visits=0;
     assert(GetInteractionFlagsImpl(&instance,&human,&third)[pVaginal]);
+    assert(instance.ni->visits==1);  // No additional tagged contact for this pair.
+    instance.stage.positions[2].tags={"aVaginal"};
+    instance.ni->visits=0;
+    assert(GetInteractionFlagsImpl(&instance,&human,&third)[pVaginal]);
+    assert(instance.ni->visits==1);  // Matching tag already covered by native contact.
+    instance.stage.positions[2].tags.clear();
+    instance.ni->visits=0;
+    assert(GetInteractionFlagsImpl(&instance,&creature,&human)[aVaginal]);
+    assert(instance.ni->visits==2);  // A real fallback candidate still checks current geometry.
     partners=GetPartnersByInteractionTypeImpl(&instance,&human,pVaginal);
     assert(partners.size()==2);
     assert(GetInteractionVelocityImpl(&instance,&human,&third,pVaginal)==3.5f);
+    bool registered = false;
+    for (auto* actor : instance.actors) {
+        const auto all = GetActorInteractionVelocities(&instance, actor, registered);
+        assert(registered);
+        for (int32_t i=0; i<kInterTypeCount; ++i)
+            assert(all[i]==GetInteractionVelocityImpl(&instance,actor,nullptr,i));
+        assert(FormatInteractionMask(InteractionMask(GetInteractionFlagsImpl(&instance,actor,nullptr)))==
+               GetInteractionStringImpl(&instance,actor));
+    }
+    assert(FormatInteractionMask(0).empty());
+    assert(FormatInteractionMask(InteractionMask({true, false, true}))=="bKissing,pAnimObjFace");
+    // Include a second partner with the same action, unsupported flags, and long legacy input.
+    humanPos.interactions.push_back({{&creature},static_cast<int>(CType::Vaginal),8.f});
+    thirdPos.interactions.push_back({{&human},static_cast<int>(CType::Kissing),2.f});
+    for(auto* actor:instance.actors){
+        compareBatch(&instance,actor,std::vector<bool>(30,true));
+        compareBatch(&instance,actor,GetInteractionFlagsImpl(&instance,actor,nullptr));
+        compareBatch(&instance,actor,std::vector<bool>(27,false));
+    }
+    compareBatch(&instance,nullptr,std::vector<bool>(30,true));
+    compareBatch(nullptr,&human,std::vector<bool>(30,true));
     // Existing no-NiSurface fallback continues to work.
     instance.ni.reset();
+    (void)GetActorInteractionVelocities(&instance,&human,registered);
+    assert(!registered);
+    compareBatch(&instance,&human,std::vector<bool>(30,true));
     assert(HasActiveInteractionImpl(&instance,&creature,&human,aVaginal));
 }
 '''

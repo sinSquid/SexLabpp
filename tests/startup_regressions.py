@@ -318,6 +318,8 @@ class StartupRegressions(unittest.TestCase):
     def test_native_first_match_preserves_full_matches_and_scores(self):
         function = cpp_function(read('src/Registry/Define/Animation.cpp'),
                                 'std::vector<std::vector<RE::Actor*>> Scene::FindAssignments(')
+        has_assignment = (cpp_function(read('src/Registry/Define/Animation.cpp'), 'bool Scene::HasAssignment(')
+                          if not psc.args.baseline_ref else '')
         # Adapt the baseline's signature without changing its exhaustive body.
         function = function.replace('a_fragments) const', 'a_fragments, bool a_firstOnly) const')
         code = r'''
@@ -325,13 +327,14 @@ class StartupRegressions(unittest.TestCase):
 #include <cassert>
 #include <cstdint>
 #include <functional>
+#include <array>
 #include <numeric>
 #include <set>
 #include <utility>
 #include <vector>
 namespace RE { struct Actor { int id; }; }
 static size_t actorReads = 0;
-struct ActorFragment { RE::Actor* actor; RE::Actor* GetActor() const { ++actorReads; return actor; } };
+struct ActorFragment { static constexpr size_t MAX_ACTOR_COUNT = 5; RE::Actor* actor; RE::Actor* GetActor() const { ++actorReads; return actor; } };
 struct Data {
     std::vector<int32_t> scores;
     int32_t GetCompatibilityScore(const ActorFragment& f) const { return scores[f.actor->id]; }
@@ -339,11 +342,13 @@ struct Data {
 struct Position { Data data; };
 struct Scene {
     std::vector<Position> positions;
+    bool HasAssignment(const std::vector<ActorFragment>&) const;
     std::vector<std::vector<RE::Actor*>> FindAssignments(const std::vector<ActorFragment>&, bool = false) const;
 };
-''' + function + r'''
+''' + function + (has_assignment or 'bool Scene::HasAssignment(const std::vector<ActorFragment>& f) const{return !FindAssignments(f,true).empty();}') + r'''
 void check(Scene& scene, const std::vector<ActorFragment>& fragments) {
     const auto full = scene.FindAssignments(fragments);
+    assert(scene.HasAssignment(fragments) == !full.empty());
     actorReads = 0;
     const auto first = scene.FindAssignments(fragments, true);
     assert(first.size() <= 1 && first.empty() == full.empty());
@@ -410,9 +415,9 @@ int main() {
             result = subprocess.run([str(binary)], cwd=tmp, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ctor = read('src/Thread/ThreadCtor.cpp')
-        self.assertIn('FindAssignments(fragments, true)', ctor)
+        self.assertIn('HasAssignment(fragments)', ctor)
         registry = read('src/Papyrus/SexLabRegistry.cpp')
-        self.assertIn('if (scene->FindAssignments(fragments, true).empty())', registry)
+        self.assertIn('!compatible->HasAssignment(fragments)', registry)
         # Score-sensitive selection still requests all assignments.
         self.assertIn('const auto ret = scene->FindAssignments(fragments);', registry)
         self.assertIn('a_scene->FindAssignments(fragments);', read('src/Thread/Thread.cpp'))

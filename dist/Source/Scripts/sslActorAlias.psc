@@ -106,13 +106,13 @@ bool Function IsAnalPenetrated()
 EndFunction
 
 bool Function IsGenitalInteraction()
-	int pSex = SexLabRegistry.GetSex(_ActorRef, false)
 	bool handjob = _CurrentInteractions[_Thread.pHandJob]
 	bool footjob = _CurrentInteractions[_Thread.pFootJob]
 	bool oral = _CurrentInteractions[_Thread.pOral]
 	If (handjob || footjob || oral)
 		return true
 	EndIf
+	int pSex = SexLabRegistry.GetSex(_ActorRef, false)
 	If (pSex != 0)
 		bool vaginal = _CurrentInteractions[_Thread.pVaginal]
 		bool grinding = _CurrentInteractions[_Thread.pGrinding]
@@ -823,16 +823,26 @@ State Animating
 			RegisterForSingleUpdate(UPDATE_INTERVAL)
 			return
 		EndIf
-		_CurrentInteractions = _Thread.GetInteractionFlagsImpl(_ActorRef, None)
+		Actor sampledActor = _ActorRef
+		int sampledRevision = 0
+		int sequence = 0
+		If (_bEnjEnabled)
+			sampledRevision = _Thread.SetupRevision
+			_hudSampleSequence += 1
+			sequence = _hudSampleSequence
+		EndIf
+		_CurrentInteractions = _Thread.SampleActorInteractions(sampledActor, _bEnjEnabled, sampledRevision, sequence)
 		If (_bEnjEnabled && !_Thread.EnjoymentPaused)
+			bool refreshContacts = false
 			If (_FullEnjoyment >= 100)
 				_FullEnjoyment = 100
+				int previousOrgasmCount = _OrgasmCount
 				DoOrgasm()
+				; FX updates and the player whiteout can wait while contacts change in the same stage.
+				refreshContacts = _OrgasmCount != previousOrgasmCount
 			EndIf
 			UpdateEffectiveEnjoymentCalculations()
-			If (_Thread.ElementUI_EnjBars)
-				EnjBarsUpdateSlider(_FullEnjoyment as float, _Thread.GetInteractionStringImpl(_ActorRef))
-			EndIf
+			EnjBarsUpdateValue(_FullEnjoyment as float, sampledActor, sampledRevision, sequence, refreshContacts)
 		EndIf
 		int strength = CalcReaction()
 		If (_LoopVoiceDelay >= _VoiceDelay && !IsSilent)
@@ -897,14 +907,17 @@ State Animating
 		If ((_ActorRef != _PlayerRef) || (!sslLovense.IsLovenseInstalled()))
 			return
 		EndIf
-		int lovenseStrength = sslSystemConfig.GetSettingInt("iLovenseStrength")
 		bool LovenseGenital = IsGenitalInteraction()
 		bool LovenseAnal = IsAnalPenetrated()
+		int lovenseStrength
+		bool haveStrength = false
 		If (!LovenseGenital && !LovenseAnal && (_LovenseGenital || _LovenseAnal))
 			sslLovense.StopAllActions()
 		Else
 			If (LovenseGenital)
 				If (!_LovenseGenital)
+					lovenseStrength = sslSystemConfig.GetSettingInt("iLovenseStrength")
+					haveStrength = true
 					sslLovense.StartGenitalAction(lovenseStrength)
 				EndIf
 			ElseIf (_LovenseGenital)
@@ -912,6 +925,9 @@ State Animating
 			EndIf
 			If (LovenseAnal)
 				If (!_LovenseAnal)
+					If (!haveStrength)
+						lovenseStrength = sslSystemConfig.GetSettingInt("iLovenseStrength")
+					EndIf
 					sslLovense.StartAnalAction(lovenseStrength)
 				EndIf
 			ElseIf (_LovenseAnal)
@@ -1262,6 +1278,8 @@ EndFunction
 ; COMEBACK: This is probably better off moved into the C++ instance. Prbly wanna do this when the enjoyment is considered complete.
 
 Function EnjBarsUpdateSlider(float afEnjoyment, string asInteractions) native
+int _hudSampleSequence
+Function EnjBarsUpdateValue(float afEnjoyment, Actor akSampledActor, int aiSetupRevision, int aiSequence, bool abRefreshContacts = false) native
 Function RegisterRaiseEnjAttempt(float afNextTimeCycle) native
 
 ; Defaults

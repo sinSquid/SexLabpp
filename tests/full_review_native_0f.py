@@ -74,9 +74,9 @@ class NativeReviewRepairs(unittest.TestCase):
 
     def test_world_bounds_consider_every_corner(self):
         text = body('src/Registry/Util/RayCast/ObjectBound.cpp', 'std::optional<ObjectBound> ObjectBound::MakeBoundingBox(')
-        self.assertIn('corner < 8', text)
-        self.assertIn('glm::min(bound.worldBoundMin, world)', text)
-        self.assertIn('glm::max(bound.worldBoundMax, world)', text)
+        self.assertIn('glm::eulerAngleXYZ(bound.rotation.x', text)
+        self.assertIn('const auto minimum = glm::min(a, b)', text)
+        self.assertIn('const auto maximum = glm::max(a, b)', text)
         lo, hi = (-1., -2., -3.), (1., 2., 3.)
         for degrees in (0., 45., 90., 180., 233.24):
             radians = math.radians(degrees)

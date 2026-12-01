@@ -45,7 +45,7 @@ namespace Thread::Interface
 
         void UpdateStageTimer(float a_duration, float a_timer);
         void UpdateHighlightedPartner(RE::Actor* a_partner);
-        void UpdateEnjoyment(RE::Actor* a_actor, float a_enjoyment, RE::BSFixedString a_interactions);
+        void UpdateEnjoyment(RE::Actor* a_actor, float a_enjoyment, RE::BSFixedString a_interactions, std::optional<uint32_t> a_mask);
         void RegisterRaiseEnjoymentAttempt(RE::Actor* a_actor, float a_nextTimeCycle);
         void RefreshStageOffsets();
         void RebuildSceneList();
@@ -65,6 +65,7 @@ namespace Thread::Interface
         [[nodiscard]] RE::TESQuest* GetLinkedThread() const { const auto stateLock = Instance::LockState(); return _linkedThread; }
         [[nodiscard]] SceneHUD* GetForThread(RE::TESQuest* a_quest) { const auto stateLock = Instance::LockState(); return a_quest && _linkedThread == a_quest ? this : nullptr; }
         [[nodiscard]] Instance::Access GetThreadInstance() const { const auto stateLock = Instance::LockState(); return Instance::GetInstance(_linkedThread); }
+        [[nodiscard]] Script::ObjectPtr GetThreadModelScript() const;
         [[nodiscard]] Script::ObjectPtr GetThreadScript() const { const auto stateLock = Instance::LockState(); return _threadScript; }
         [[nodiscard]] Script::CallbackPtr GetCallback() const { const auto stateLock = Instance::LockState(); return _callback; }
         [[nodiscard]] UI::Scale& GetScale() { return _scale; }

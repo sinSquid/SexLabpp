@@ -54,10 +54,10 @@ namespace Registry
         const Coordinate& GetRawOffset() const;
         const Coordinate& GetOffset() const;
         float GetOffset(CoordinateType a_type) const;
-        void SetOffset(float a_value, CoordinateType a_type);
-        void SetOffset(const Coordinate& a_coordinate);
-        void SetOffset(float x, float y, float z, float rot);
-        void ResetOffset();
+        bool SetOffset(float a_value, CoordinateType a_type);
+        bool SetOffset(const Coordinate& a_coordinate);
+        bool SetOffset(float x, float y, float z, float rot);
+        bool ResetOffset();
 
         void Save(YAML::Node& a_node) const;
         void Load(const YAML::Node& a_node);

@@ -181,6 +181,11 @@ namespace Papyrus::ActorStats
         Registry::Statistics::StatisticsData::GetSingleton()->GetStatistics(a_actor)->RemoveCustomStat(a_stat);
     }
 
+    RE::Actor* GetMostFrequentEncounterPartner(RE::StaticFunctionTag*, RE::Actor* a_actor)
+    {
+        return Registry::Statistics::StatisticsData::GetSingleton()->GetMostFrequentEncounterPartner(a_actor);
+    }
+
     std::vector<RE::Actor*> GetTopEncounterPartners(RE::StaticFunctionTag*, RE::Actor* a_actor, int32_t a_limit)
     {
         return Registry::Statistics::StatisticsData::GetSingleton()->GetTopEncounterPartners(a_actor, a_limit);

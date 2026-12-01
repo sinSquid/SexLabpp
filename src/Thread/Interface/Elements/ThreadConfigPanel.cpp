@@ -44,16 +44,14 @@ namespace Thread::Interface
             return;
         const auto* cur = inst->GetActiveScene();
         const auto scenes = inst->GetThreadScenes();
-        std::vector<const Registry::Scene*> pool;
-        pool.reserve(scenes.size());
-        for (auto* s : scenes)
-            if (s != cur)
-                pool.push_back(s);
-        if (pool.empty())
+        auto choices = scenes | std::views::filter([cur](const auto* scene) { return scene != cur; });
+        const auto count = std::ranges::distance(choices);
+        if (count == 0)
             return;
-        const std::string id{ Random::draw(pool)->id };
+        const auto index = Random::draw<std::size_t>(0, static_cast<std::size_t>(count - 1));
+        const auto* selected = *std::ranges::next(choices.begin(), static_cast<std::ptrdiff_t>(index));
         Script::DispatchMethodCall(a_hud.GetThreadScript(), "ResetScene",
-            a_hud.GetCallback(), RE::BSFixedString{ id.c_str() });
+            a_hud.GetCallback(), RE::BSFixedString{ selected->id.c_str() });
     }
 
     void ThreadConfigPanel::OnMoveScene(SceneHUD& a_hud)
@@ -334,7 +332,8 @@ namespace Thread::Interface
     void ThreadConfigPanel::Render(SceneHUD& a_hud)
     {
         auto inst = a_hud.GetThreadInstance();
-        if (!inst)
+        const auto model = a_hud.GetThreadModelScript();
+        if (!inst || !model)
             return;
 
         auto& scale = a_hud.GetScale();
@@ -365,7 +364,7 @@ namespace Thread::Interface
 
         // ── Auto Advance toggle
         SetWindowFontSize(scale.TextPx(UI::Theme::FontSize.body));
-        bool autoPlay = inst->GetThreadProperty<bool>("AutoAdvance");
+        bool autoPlay = Script::GetTrivialProperty<bool>(model, "AutoAdvance");
         if (UI::CheckboxRow("Auto Advance", "slpp_tcmAutoAdvance", autoPlay, scale.Factor()))
             OnAutoPlaySet(a_hud, autoPlay);
 

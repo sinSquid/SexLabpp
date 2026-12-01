@@ -4,6 +4,7 @@ REGISTRY_TEST_BASELINE=HEAD runs the same cases against a prior Git snapshot.
 """
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 
@@ -169,9 +170,18 @@ namespace RE {
  enum class FormType{Furniture};
  struct Point {float x=0,y=0,z=0;float GetDistance(Point p)const{return sqrt((x-p.x)*(x-p.x)+(y-p.y)*(y-p.y)+(z-p.z)*(z-p.z));}};
  struct Base {bool furniture=true;bool Is(FormType)const{return furniture;}};
- struct TESObjectREFR {Point p;Base base;int bed=0;Point GetPosition()const{return p;}Base*GetBaseObject(){return &base;}};
- struct Actor:TESObjectREFR{bool valid=true;int sex=0;};struct TESQuest{};
- struct Handle{shared_ptr<Actor>p;shared_ptr<Actor>get()const{return p;}};
+ struct TESObjectREFR {Point p;Base base;int bed=0;Point GetPosition()const{return p;}float GetPositionZ()const{return p.z;}Base*GetBaseObject(){return &base;}};
+ struct TESFaction {};
+ struct BGSBipedObjectForm{enum BipedObjectSlot{Head=1};};
+ struct BGSKeywordForm{bool noStrip=false;bool ContainsKeywordString(const char*)const{return noStrip;}};
+ struct Armor{BGSKeywordForm keywords;template<class T>const T*As()const{return &keywords;}};
+ struct Actor:TESObjectREFR{
+    bool valid=true;int sex=0;bool member=false;Armor* worn=nullptr;
+    bool IsInFaction(TESFaction*)const{return member;}
+    Armor* GetWornArmor(BGSBipedObjectForm::BipedObjectSlot)const{return worn;}
+ };struct TESQuest{};
+ inline int handlesRead=0;
+ struct Handle{shared_ptr<Actor>p;shared_ptr<Actor>get()const{++handlesRead;return p;}};
  struct ProcessLists{vector<Handle>highActorHandles;static ProcessLists*GetSingleton(){static ProcessLists p;return &p;}};
  namespace BSContainer{enum class ForEachResult{kContinue};}using VMStackID=int;
 }
@@ -199,7 +209,8 @@ int main(){VM vm;RE::TESObjectREFR center,a,b,c;a.bed=1;b.bed=2;c.bed=4;
  assert(GetBedTypeImpl(&vm,0,nullptr,&center)==0);
 }
 '''
-groups['radius'] = SEARCH + function(library, 'std::vector<RE::Actor*> FindAvailableActors(') + r'''
+available_scan = function(library, 'static RE::Actor* VisitAvailableActors(') if 'static RE::Actor* VisitAvailableActors(' in library else ''
+groups['radius'] = SEARCH + available_scan + function(library, 'std::vector<RE::Actor*> FindAvailableActors(') + r'''
 int main(){VM vm;RE::TESObjectREFR center;center.p={100,100,100};
  auto a=make_shared<RE::Actor>();a->p={100,100,110};auto b=make_shared<RE::Actor>();b->p={100,100,121};
  RE::ProcessLists::GetSingleton()->highActorHandles={{a},{b}};
@@ -212,6 +223,41 @@ int main(){VM vm;RE::TESObjectREFR center;center.p={100,100,100};
 
 model = read('src/Papyrus/sslThreadModel.cpp')
 role_loop = model[model.index('        int sub = 0;'):model.index('            switch (sub)')]
+groups['first_actor'] = SEARCH + available_scan + '\n'.join(function(library, signature) for signature in (
+    'std::vector<RE::Actor*> FindAvailableActors(', 'RE::Actor* FindAvailableActor(',
+    'RE::Actor* FindAvailableActorInFaction(', 'RE::Actor* FindAvailableActorWornForm(')) + r'''
+int main(){
+    VM vm; RE::TESObjectREFR center; RE::TESFaction faction;
+    RE::Armor noStrip{{true}}, regular{{false}};
+    auto invalid=make_shared<RE::Actor>(), upper=make_shared<RE::Actor>();
+    auto first=make_shared<RE::Actor>(), later=make_shared<RE::Actor>();
+    invalid->valid=false; upper->p.z=201; upper->member=true;
+    first->p.x=45; first->member=true; first->worn=&noStrip;
+    later->p.x=2; later->worn=&regular;
+    RE::ProcessLists::GetSingleton()->highActorHandles={{invalid},{upper},{first},{later}};
+    const auto all=FindAvailableActors(&vm,0,nullptr,&center,500,None,nullptr,nullptr,nullptr,nullptr,"");
+    assert((all==vector<RE::Actor*>{upper.get(),first.get(),later.get()}));
+    RE::handlesRead=0;
+    assert(FindAvailableActor(&vm,0,nullptr,&center,500,None,nullptr,nullptr,nullptr,nullptr,"")==all.front());
+    assert(RE::handlesRead==2);
+    auto byFaction=[&](bool member,bool sameFloor){return FindAvailableActorInFaction(&vm,0,nullptr,&faction,&center,500,None,
+        nullptr,nullptr,nullptr,nullptr,member,"",sameFloor);};
+    RE::handlesRead=0; assert(byFaction(true,true)==first.get() && RE::handlesRead==3);
+    assert(byFaction(true,false)==upper.get());
+    assert(byFaction(false,true)==later.get());
+    upper->p.z=200; assert(byFaction(true,true)==upper.get());
+    auto byArmor=[&](bool skip,bool shouldWear){return FindAvailableActorWornForm(&vm,0,nullptr,1,&center,500,None,
+        nullptr,nullptr,nullptr,nullptr,skip,shouldWear,"",true);};
+    RE::handlesRead=0; assert(byArmor(false,true)==first.get() && RE::handlesRead==3);
+    assert(byArmor(true,true)==later.get());assert(byArmor(true,false)==upper.get());
+    RE::handlesRead=0;
+    assert(!FindAvailableActorInFaction(&vm,0,nullptr,nullptr,&center,500,None,nullptr,nullptr,nullptr,nullptr,true,"",false));
+    assert(!FindAvailableActorWornForm(&vm,0,nullptr,0,&center,500,None,nullptr,nullptr,nullptr,nullptr,true,true,"",true));
+    assert(!FindAvailableActor(&vm,0,nullptr,nullptr,500,None,nullptr,nullptr,nullptr,nullptr,""));
+    assert(RE::handlesRead==0);
+}
+'''
+
 groups['role_order'] = PREAMBLE + r'''
 namespace RE {struct Actor{bool IsHumanoid(){return true;}};}
 namespace Registry{enum class Sex{Male,Female,Futa};Sex GetSex(RE::Actor*){return Sex::Male;}}
@@ -247,18 +293,74 @@ int main(){Library l;l.voices.emplace("A",Voice{false});l.voices.emplace("B",Voi
 '''
 
 groups['offset_result'] = PREAMBLE + r'''
+#include <optional>
 struct VM{int errors=0;void TraceStack(const char*,int){++errors;}};
-namespace Registry{struct Offset{int resets=0;void ResetOffset(){++resets;}};
- struct Position{Offset offset;};struct Stage{vector<Position>positions{1};};
- struct Scene{vector<int>positions{1};Stage stage;Stage*GetStageByID(string s){return s=="good"?&stage:nullptr;}};
- struct Library{Scene scene;static Library*GetSingleton(){static Library l;return &l;}
- bool EditScene(string id,function<void(Scene*)> f){if(id!="good")return false;f(&scene);return true;}};}
+namespace Registry {
+namespace glm {float radians(float degrees){return degrees*0.01745329252f;}}
+namespace logger {template<class...T>void error(const char*,T...){}}
+enum CoordinateType : uint8_t { X,Y,Z,R,Total };
+struct Coordinate {
+    array<float,3> location{};float rotation=0;
+    Coordinate()=default;
+    Coordinate(float x,float y,float z,float r):location{x,y,z},rotation(r){}
+    Coordinate(const vector<float>& v):Coordinate(v[0],v[1],v[2],v[3]){}
+    bool operator==(const Coordinate&)const=default;
+};
+struct Transform {
+    Coordinate _offset{},_raw{};
+    bool SetOffset(const Coordinate&);
+    bool SetOffset(float,float,float,float);
+    bool SetOffset(float,CoordinateType);
+    bool ResetOffset();
+};
+''' + ''.join(function(read('src/Registry/Define/Transform.cpp'),sig) for sig in (
+    'bool Transform::SetOffset(const Coordinate&','bool Transform::SetOffset(float x,',
+    'bool Transform::SetOffset(float a_value,','bool Transform::ResetOffset(')) + r'''
+struct Position {Transform offset;};
+struct Stage {vector<Position> positions{2};};
+struct Scene {
+    vector<int> positions{1,2};Stage a,b;
+    Stage* GetStageByID(const string& id){return id=="a"?&a:id=="b"?&b:nullptr;}
+    void ForEachStage(auto visit){if(!visit(&a)) visit(&b);}
+};
+struct Library {
+    Scene scene; int edits=0;
+    static Library* GetSingleton(){static Library lib;return &lib;}
+    optional<bool> EditSceneIfChanged(const string& id,auto fn){
+        if(id!="good")return nullopt; const bool changed=fn(&scene);edits+=changed;return changed;
+    }
+};
+}
 #define STATICARGS VM* a_vm,int a_stackID,RE::StaticFunctionTag*
-#define POSITION(ret) if(n<0||static_cast<size_t>(n)>=scene->positions.size()){a_vm->TraceStack("bad",a_stackID);return ret;}
-''' + function(registry, 'void ResetStageOffset(') + r'''
-int main(){VM vm;ResetStageOffset(&vm,0,nullptr,"good","good",0);assert(vm.errors==0);
- assert(Registry::Library::GetSingleton()->scene.stage.positions[0].offset.resets==1);
- ResetStageOffset(&vm,0,nullptr,"bad","good",0);assert(vm.errors==1);
+#define POSITION(ret) if(n<0||static_cast<size_t>(n)>=scene->positions.size()){a_vm->TraceStack("bad position",a_stackID);return ret;}
+''' + ''.join(function(registry,sig) for sig in (
+    'void SetStageOffset(', 'void SetStageOffsetA(', 'void ResetStageOffset(', 'void ResetStageOffsetA(')) + r'''
+int main(){
+    VM vm;auto& lib=*Registry::Library::GetSingleton();
+    SetStageOffset(&vm,0,nullptr,"good","a",0,90,Registry::R);
+    assert(lib.edits==1 && lib.scene.a.positions[0].offset._offset.rotation==Registry::glm::radians(90));
+    SetStageOffset(&vm,0,nullptr,"good","a",0,90,Registry::R);
+    assert(lib.edits==1);
+    SetStageOffset(&vm,0,nullptr,"good","",0,90,Registry::R);
+    assert(lib.edits==2 && lib.scene.b.positions[0].offset._offset.rotation==Registry::glm::radians(90));
+    SetStageOffset(&vm,0,nullptr,"good","",0,90,Registry::R);
+    assert(lib.edits==2);
+    SetStageOffsetA(&vm,0,nullptr,"good","",1,{4,5,6,0.5f});
+    assert(lib.edits==3 && lib.scene.b.positions[1].offset._offset.rotation==0.5f);
+    SetStageOffsetA(&vm,0,nullptr,"good","",1,{4,5,6,0.5f});
+    assert(lib.edits==3);
+    ResetStageOffsetA(&vm,0,nullptr,"good","b");
+    assert(lib.edits==4 && lib.scene.b.positions[1].offset._offset==Registry::Coordinate{});
+    ResetStageOffsetA(&vm,0,nullptr,"good","b");
+    ResetStageOffset(&vm,0,nullptr,"good","b",0);
+    assert(lib.edits==4);
+    ResetStageOffset(&vm,0,nullptr,"good","a",0);
+    assert(lib.edits==5 && vm.errors==0);
+    ResetStageOffset(&vm,0,nullptr,"missing","a",0);
+    SetStageOffsetA(&vm,0,nullptr,"good","",0,{1});
+    SetStageOffset(&vm,0,nullptr,"good","bad",0,1,Registry::X);
+    ResetStageOffset(&vm,0,nullptr,"good","a",-1);
+    assert(lib.edits==5 && vm.errors==4);
 }
 '''
 
@@ -332,9 +434,15 @@ with tempfile.TemporaryDirectory(prefix='registry-contracts-') as tmp:
     for name, code in groups.items():
         source, binary = Path(tmp) / f'{name}.cpp', Path(tmp) / name
         source.write_text(code, encoding='utf-8')
-        built = subprocess.run([os.environ.get('CXX', 'g++'), '-std=c++23', str(source), '-o', str(binary)], capture_output=True, text=True)
+        compiler = os.environ.get('CXX') or shutil.which('g++') or 'cl'
+        if Path(compiler).stem.lower() in ('cl', 'clang-cl'):
+            binary = binary.with_suffix('.exe')
+            flags = ['/nologo', '/std:c++latest', '/EHsc', '/utf-8', '/Fe:' + str(binary)]
+        else:
+            flags = ['-std=c++23', '-o', str(binary)]
+        built = subprocess.run([compiler, *flags, str(source)], cwd=tmp, capture_output=True, text=True)
         if built.returncode:
-            print(name, built.stderr)
+            print(name, built.stdout + built.stderr)
             failures.append(name + ': compile')
             continue
         run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)

@@ -261,6 +261,12 @@ namespace Thread::Interaction
     static void AddUndetectableTaggedInteractions(Thread::Instance* instance, Scene* a_ni, RE::Actor* a_actor, RE::Actor* a_partner, std::vector<bool>& a_flags)
     {
         const auto tags = GetInteractionPosTags(instance, a_actor, a_partner);
+        int32_t firstMissing = 0;
+        while (firstMissing < kInterTypeCount && (!tags[firstMissing] || a_flags[firstMissing]))
+            ++firstMissing;
+        if (firstMissing == kInterTypeCount)
+            return;
+
         DetectionCapabilities actor, partner;
         // Copy capabilities under the scene lock; never retain references to its mutable geometry.
         a_ni->VisitPositions([&](const auto& position) {
@@ -273,7 +279,7 @@ namespace Thread::Interaction
         // Unloaded or replaced 3D is transient, not evidence of an unsupported skeleton.
         if (!actor.ready || !partner.ready)
             return;
-        for (int32_t i = 0; i < kInterTypeCount; ++i) {
+        for (int32_t i = firstMissing; i < kInterTypeCount; ++i) {
             if (!tags[i] || a_flags[i])
                 continue;
             const auto& entry = kInterTypeTable[i];
@@ -430,6 +436,57 @@ namespace Thread::Interaction
         return 0.0f;
     }
 
+    std::array<float, kInterTypeCount> GetActorInteractionVelocities(Instance* a_instance, RE::Actor* a_actor, bool& a_registered)
+    {
+        std::array<float, kInterTypeCount> velocities{};
+        auto scene = a_instance ? a_instance->GetInstanceNiSurface() : nullptr;
+        a_registered = static_cast<bool>(scene);
+        if (scene && a_actor) {
+            scene->VisitPositions([&](const auto& position) {
+                const bool actorIsSource = position.actor.get() == a_actor;
+                for (const auto& contact : position.interactions) {
+                    const auto action = static_cast<int32_t>(contact.action);
+                    if (action <= 0 || action >= kCTypeCount)
+                        continue;
+                    if (actorIsSource) {
+                        for (const auto index : InterTypesWithActorAsIdxA()[action])
+                            velocities[index] = std::max(velocities[index], contact.velocity);
+                    }
+                    if (contact.partner.get() == a_actor) {
+                        for (const auto index : InterTypesWithPartnerAsIdxA()[action])
+                            velocities[index] = std::max(velocities[index], contact.velocity);
+                    }
+                }
+                return false;
+            });
+        }
+        return velocities;
+    }
+
+    uint32_t InteractionMask(const std::vector<bool>& a_flags)
+    {
+        static_assert(kInterTypeCount <= 32);
+        uint32_t mask = 0;
+        for (size_t i = 0; i < std::min(a_flags.size(), kInterTypeTable.size()); ++i) {
+            if (a_flags[i])
+                mask |= uint32_t{1} << i;
+        }
+        return mask;
+    }
+
+    std::string FormatInteractionMask(uint32_t a_mask)
+    {
+        std::string text;
+        for (size_t i = 0; i < kInterTypeTable.size(); ++i) {
+            if ((a_mask & (uint32_t{1} << i)) == 0)
+                continue;
+            if (!text.empty())
+                text += ',';
+            text += kInterTypeTable[i].name;
+        }
+        return text;
+    }
+
     std::vector<RE::BSFixedString> GetInteractionStringArrayImpl(Thread::Instance* instance, RE::Actor* a_actor)
     {
         std::vector<RE::BSFixedString> result;
@@ -442,14 +499,7 @@ namespace Thread::Interaction
 
     std::string GetInteractionStringImpl(Thread::Instance* instance, RE::Actor* a_actor)
     {
-        const auto names = GetInteractionStringArrayImpl(instance, a_actor);
-        std::string ret;
-        for (const auto& name : names) {
-            if (!ret.empty())
-                ret += ',';
-            ret += name.c_str();
-        }
-        return ret;
+        return FormatInteractionMask(InteractionMask(GetInteractionFlagsImpl(instance, a_actor, nullptr)));
     }
 
     int GetSchlongSizeTierImpl(Thread::Instance* instance, RE::Actor* a_actor)

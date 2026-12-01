@@ -139,6 +139,14 @@ namespace Thread::Interaction::NiSurface
         a_state.geometry.UpdateShafts();
     }
 
+    void ActorState::Frame::RecordInteraction(Interaction a_interaction)
+    {
+        auto& hits = state.pendingInteractions;
+        const auto where = std::lower_bound(hits.begin(), hits.end(), a_interaction);
+        if (where == hits.end() || a_interaction < *where)
+            hits.insert(where, std::move(a_interaction));
+    }
+
     bool ActorState::Frame::DetectKissing(const Frame& a_partner)
     {
         const auto mouthCenter = GetMouthCenter();
@@ -154,7 +162,7 @@ namespace Thread::Interaction::NiSurface
         if (std::abs(angle - 180) > Settings::fAngleKissing) {
             return false;
         }
-        interactions.emplace_back(a_partner.state.actor, Interaction::Action::Kissing, distance, *mouthCenter - *partnerMouthCenter);
+        RecordInteraction({ a_partner.state.actor, Interaction::Action::Kissing, distance, *mouthCenter - *partnerMouthCenter });
         return true;
     }
 
@@ -175,8 +183,8 @@ namespace Thread::Interaction::NiSurface
             return false;
         const bool useLeft = distanceLeft < distanceRight;
         const auto toePosition = useLeft ? footL->world.translate : footR->world.translate;
-        interactions.emplace_back(a_partner.state.actor, Interaction::Action::ToeSucking, std::min(distanceLeft, distanceRight), *mouth - toePosition,
-            1.0f, useLeft ? 1 : 2);
+        RecordInteraction({ a_partner.state.actor, Interaction::Action::ToeSucking, std::min(distanceLeft, distanceRight), *mouth - toePosition,
+            1.0f, static_cast<std::uint8_t>(useLeft ? 1 : 2) });
         return true;
     }
 
@@ -231,30 +239,30 @@ namespace Thread::Interaction::NiSurface
         if (inFrontOfHead && verticalToShaft && closeToMouth) {
             const auto mouth = GetMouthCenter();
             assert(mouth);
-            interactions.emplace_back(a_partner.state.actor, Interaction::Action::LickingShaft, mouthDistance,
-                RE::NiPoint3{ GetNormalizedPositionAlongShaft(shaftSegment, *mouth), 0.0f, 0.0f }, shaftSegment.Length());
+            RecordInteraction({ a_partner.state.actor, Interaction::Action::LickingShaft, mouthDistance,
+                RE::NiPoint3{ GetNormalizedPositionAlongShaft(shaftSegment, *mouth), 0.0f, 0.0f }, shaftSegment.Length() });
             return true;
         } else if (contactingMouth && inFrontOfHead && aimingAtHead) {
             const auto throat = GetThroatPoint(), mouth = GetMouthCenter();
             assert(throat && mouth);
             if (!baseNode || RotateNode(baseNode, shaftSegment, *throat, Settings::fAdjustSchlongLimit)) {
                 RotateNode(state.geometry.head, { *mouth, *throat }, shaftSegment.start, Settings::fAdjustHeadLimit);
-                interactions.emplace_back(a_partner.state.actor, Interaction::Action::Oral, mouthDistance, shaftTip - *mouth);
+                RecordInteraction({ a_partner.state.actor, Interaction::Action::Oral, mouthDistance, shaftTip - *mouth });
                 const auto throatDistance = shaftShape ? shaftShape->tip.GetDistance(*throat) : GeometryMath::ClosestSegmentBetweenSegments(GeometryMath::Segment{ *throat }, shaftSegment).Length();
                 const auto tipAtThroat = throatDistance < headBounds.boundMax.y * Settings::fThroatToleranceRadius;
                 const auto pelvisAtHead = partnerGeometry.pelvis && headBounds.IsPointInside(partnerGeometry.pelvis->world.translate);
                 if (tipAtThroat || pelvisAtHead) {
-                    interactions.emplace_back(a_partner.state.actor, Interaction::Action::Deepthroat, throatDistance, shaftTip - *throat);
+                    RecordInteraction({ a_partner.state.actor, Interaction::Action::Deepthroat, throatDistance, shaftTip - *throat });
                 }
                 return true;
             }
         } else if (penetratingSkull && aimingAtHead) {
             if (!baseNode || RotateNode(baseNode, shaftSegment, headWorld.translate, Settings::fAdjustSchlongLimit)) {
-                interactions.emplace_back(a_partner.state.actor, Interaction::Action::Skullfuck, headDistance, shaftTip - headWorld.translate);
+                RecordInteraction({ a_partner.state.actor, Interaction::Action::Skullfuck, headDistance, shaftTip - headWorld.translate });
             }
             return true;
         } else if (inFrontOfHead && aimingAtHead) {
-            interactions.emplace_back(a_partner.state.actor, Interaction::Action::Facial, headDistance, shaftTip - headWorld.translate);
+            RecordInteraction({ a_partner.state.actor, Interaction::Action::Facial, headDistance, shaftTip - headWorld.translate });
             return true;
         }
         return false;
@@ -320,7 +328,7 @@ namespace Thread::Interaction::NiSurface
                 const auto shaftDirection = shaftShape ? GetShaftTipDirection(*shaftShape) : shaftSegment.Vector();
                 const auto aSegment = GeometryMath::GetAngleDegree(segment.axis, shaftDirection);
                 if (aSegment <= Settings::fAnglePenetration && (!shaftNode || RotateNode(shaftNode, shaftSegment, segment.deep, Settings::fAdjustSchlongVaginalLimit))) {
-                    interactions.emplace_back(a_partner.state.actor, type, distance, shaftTip - segment.center);
+                    RecordInteraction({ a_partner.state.actor, type, distance, shaftTip - segment.center });
                     return true;
                 }
                 if (!vaginalOpening || !analOpening) {
@@ -329,7 +337,7 @@ namespace Thread::Interaction::NiSurface
                 const auto crotchSegment = GeometryMath::Segment{ analOpening->center, vaginalOpening->center };
                 const auto crotchAngle = GeometryMath::GetAngleDegree(crotchSegment.Vector(), shaftSegment.Vector());
                 if (std::abs(crotchAngle - 180.0f) <= Settings::fAngleGrinding) {
-                    interactions.emplace_back(a_partner.state.actor, Interaction::Action::Grinding, distance, shaftTip - segment.center);
+                    RecordInteraction({ a_partner.state.actor, Interaction::Action::Grinding, distance, shaftTip - segment.center });
                     return true;
                 }
             }
@@ -343,10 +351,10 @@ namespace Thread::Interaction::NiSurface
                 const auto vBaseToSpine = crotchSegment->start - shaftSegment.start;
                 const auto crotchAngle = GeometryMath::GetAngleDegree(vBaseToSpine, shaftSegment.Vector());
                 if (crotchAngle <= Settings::fAnglePenetration && (!shaftNode || RotateNode(shaftNode, shaftSegment, crotchSegment->start, Settings::fAdjustSchlongVaginalLimit))) {
-                    interactions.emplace_back(a_partner.state.actor, Interaction::Action::Anal, crotchDistance, shaftTip - crotchSegment->start);
+                    RecordInteraction({ a_partner.state.actor, Interaction::Action::Anal, crotchDistance, shaftTip - crotchSegment->start });
                     return true;
                 } else if (std::abs(crotchAngle - 90.0f) <= Settings::fAngleGrinding) {
-                    interactions.emplace_back(a_partner.state.actor, Interaction::Action::Anal, crotchDistance, shaftTip - crotchSegment->start);
+                    RecordInteraction({ a_partner.state.actor, Interaction::Action::Anal, crotchDistance, shaftTip - crotchSegment->start });
                     return true;
                 }
             }
@@ -381,8 +389,8 @@ namespace Thread::Interaction::NiSurface
         }
         const auto referencePoint = pickLeft ? (leftPosition + leftThumb->world.translate) / 2 : (rightPosition + rightThumb->world.translate) / 2;
         RotateNode(a_shaft.GetBaseReferenceNode(), shaftSegment, referencePoint, Settings::fAdjustSchlongLimit);
-        interactions.emplace_back(a_partner.state.actor, Interaction::Action::HandJob, pickLeft ? leftDistance : rightDistance,
-            RE::NiPoint3{ GetNormalizedPositionAlongShaft(shaftSegment, referencePoint), 0.0f, 0.0f }, shaftSegment.Length(), pickLeft ? 1 : 2);
+        RecordInteraction({ a_partner.state.actor, Interaction::Action::HandJob, pickLeft ? leftDistance : rightDistance,
+            RE::NiPoint3{ GetNormalizedPositionAlongShaft(shaftSegment, referencePoint), 0.0f, 0.0f }, shaftSegment.Length(), static_cast<std::uint8_t>(pickLeft ? 1 : 2) });
         return true;
     }
 
@@ -396,8 +404,8 @@ namespace Thread::Interaction::NiSurface
             const auto distance = GeometryMath::ClosestSegmentBetweenSegments(GeometryMath::Segment{ footPosition }, shaftSegment).Length();
             if (distance > Settings::fDistanceFoot)
                 return false;
-            interactions.emplace_back(a_partner.state.actor, Interaction::Action::FootJob, distance,
-                RE::NiPoint3{ GetNormalizedPositionAlongShaft(shaftSegment, footPosition), 0.0f, 0.0f }, shaftSegment.Length(), source);
+            RecordInteraction({ a_partner.state.actor, Interaction::Action::FootJob, distance,
+                RE::NiPoint3{ GetNormalizedPositionAlongShaft(shaftSegment, footPosition), 0.0f, 0.0f }, shaftSegment.Length(), source });
             return true;
         };
         return get(state.geometry.leftFoot, 1) || get(state.geometry.rightFoot, 2);
@@ -419,7 +427,7 @@ namespace Thread::Interaction::NiSurface
         const auto angle = GeometryMath::GetAngleDegree(a_partner.vaginalOpening->axis, vHead);
         if (angle > Settings::fAngleCunnilingus)
             return false;
-        interactions.emplace_back(a_partner.state.actor, Interaction::Action::Oral, distance, *mouthCenter - a_partner.vaginalOpening->center);
+        RecordInteraction({ a_partner.state.actor, Interaction::Action::Oral, distance, *mouthCenter - a_partner.vaginalOpening->center });
         return true;
     }
 
@@ -433,7 +441,7 @@ namespace Thread::Interaction::NiSurface
         const auto angle = GeometryMath::GetAngleDegree(vaginalOpening->axis, a_partner.vaginalOpening->axis);
         if (std::abs(angle - 180) > Settings::fAngleGrindingFF)
             return false;
-        interactions.emplace_back(a_partner.state.actor, Interaction::Action::Grinding, distance, vaginalOpening->center - a_partner.vaginalOpening->center);
+        RecordInteraction({ a_partner.state.actor, Interaction::Action::Grinding, distance, vaginalOpening->center - a_partner.vaginalOpening->center });
         return true;
     }
 
@@ -448,7 +456,7 @@ namespace Thread::Interaction::NiSurface
             const auto distance = limbPosition.GetDistance(a_partner.vaginalOpening->center);
             if (distance > maxDist)
                 return false;
-            interactions.emplace_back(a_partner.state.actor, type, distance, limbPosition - a_partner.vaginalOpening->center, 1.0f, source);
+            RecordInteraction({ a_partner.state.actor, type, distance, limbPosition - a_partner.vaginalOpening->center, 1.0f, source });
             return true;
         };
         const auto lHand = state.geometry.leftHand;
@@ -477,7 +485,7 @@ namespace Thread::Interaction::NiSurface
             const auto d = animObjectPosition.GetDistance(*pMouth);
             if (d > Settings::fDistanceAnimObj)
                 return false;
-            interactions.emplace_back(a_partner.state.actor, Interaction::Action::AnimObjFace, d, animObjectPosition - *pMouth, 1.0f, source);
+            RecordInteraction({ a_partner.state.actor, Interaction::Action::AnimObjFace, d, animObjectPosition - *pMouth, 1.0f, source });
             return true;
         };
         const auto& partnerGeometry = a_partner.state.geometry;

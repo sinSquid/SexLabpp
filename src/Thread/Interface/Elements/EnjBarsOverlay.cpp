@@ -1,4 +1,5 @@
 #include "EnjBarsOverlay.h"
+#include "Thread/Interaction/Interaction.h"
 #include "Thread/Interface/SceneHUD.h"
 
 #include <array>
@@ -43,6 +44,12 @@ namespace Thread::Interface
                 _bars.insert(_bars.begin(), bar);
             else
                 _bars.push_back(bar);
+            if (auto* position = a_instance.GetPosition(actor)) {
+                auto mask = position->hudInteractionMask;
+                if (mask && position->publishedHudLayout != a_instance.GetInteractionLayout())
+                    mask = a_instance.GetCurrentHudMask(*position);
+                UpdateSlider(actor, position->hudEnjoyment, position->hudInteractionText, mask);
+            }
         }
         _needlePosition = 0.5f;
         _needleDirection = 1.0f;
@@ -55,32 +62,22 @@ namespace Thread::Interface
 
     // ── Pushers (game thread) ───────────────────────────────────────────────
 
-    void EnjBarsOverlay::UpdateSlider(RE::Actor* a_actor, float a_enjoyment, RE::BSFixedString a_interactions)
+    void EnjBarsOverlay::UpdateSlider(RE::Actor* a_actor, float a_enjoyment, RE::BSFixedString a_interactions, std::optional<uint32_t> a_mask)
     {
         if (!a_actor)
             return;
         const uint32_t actorID = a_actor->GetFormID();
-
-        // "a,b,c" ──> "a · b · c"
-        char intrBuf[128] = {};
-        const char* src = a_interactions.c_str();
-        size_t outLen = 0;
-        for (const char* p = src; *p && outLen < sizeof(intrBuf) - 4; ++p) {
-            if (*p == ',') {
-                std::memcpy(intrBuf + outLen, " \xC2\xB7 ", 3);
-                outLen += 3;
-            } else {
-                intrBuf[outLen++] = *p;
-            }
-        }
-        intrBuf[outLen] = '\0';
 
         for (auto& b : _bars) {
             if (b.formId != actorID)
                 continue;
             // Enjoyment stays between -100 and 100. This also keeps stale script values from showing as overflow.
             b.enjoyment = std::clamp(a_enjoyment, -100.0f, 100.0f);
-            std::snprintf(b.interactions, sizeof(b.interactions), "%s", intrBuf);
+            if (b.sourceMask != a_mask || b.sourceText != a_interactions) {
+                b.sourceMask = a_mask;
+                b.sourceText = a_interactions;
+                b.textDirty = true;
+            }
             if (b.isGameDpt && a_enjoyment < kGameEnjThresh)
                 b.isGameDpt = false;
             return;
@@ -197,11 +194,10 @@ namespace Thread::Interface
     {
         if (_bars.empty())
             return;
-        auto inst = a_hud.GetThreadInstance();
-        if (!inst)
-            return;
         auto& scale = a_hud.GetScale();
 
+        const auto threadModel = a_hud.GetThreadModelScript();
+        const bool showInterText = threadModel && Script::GetTrivialProperty<bool>(threadModel, "VarUI_EnjInterText");
         const float deltaTime = ImGuiMCP::GetIO()->DeltaTime;
         const float animationDelta = std::min(deltaTime, 0.1f);
 
@@ -305,11 +301,24 @@ namespace Thread::Interface
             ImGuiMCP::ImDrawListManager::PopClipRect(dl);
 
             // interaction string (centre)
-            if (b.interactions[0] != '\0') {
-                const bool showInterText = inst->GetThreadProperty<bool>("VarUI_EnjInterText");
-                const ImGuiMCP::ImU32 interStrCol = showInterText
-                    ? UI::Theme::Enjoyment.interactionText
-                    : (UI::Theme::Enjoyment.interactionText & ~IM_COL32_A_MASK);  // zero alpha
+            if (showInterText && b.textDirty) {
+                const std::string names = b.sourceMask ? Interaction::FormatInteractionMask(*b.sourceMask) : b.sourceText.c_str();
+                size_t length = 0;
+                for (const char c : names) {
+                    if (length >= sizeof(b.interactions) - 4)
+                        break;
+                    if (c == ',') {
+                        std::memcpy(b.interactions + length, " \xC2\xB7", 3);
+                        length += 3;
+                    } else {
+                        b.interactions[length++] = c;
+                    }
+                }
+                b.interactions[length] = '\0';
+                b.textDirty = false;
+            }
+            if (showInterText && b.interactions[0] != '\0') {
+                const auto interStrCol = UI::Theme::Enjoyment.interactionText;
 
                 SetWindowFontSize(intrFt);
                 const float intrX = nameMaxX +

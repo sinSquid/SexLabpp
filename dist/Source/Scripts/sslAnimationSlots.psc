@@ -331,7 +331,10 @@ int function GetCount(bool IgnoreDisabled = true)
   int i = Slotted
   while i
     i -= 1
-    Count += ((GetBySlot(i) && GetBySlot(i).Enabled) as int)
+    sslBaseAnimation slot = GetBySlot(i)
+    if slot && slot.Enabled
+      Count += 1
+    endIf
   endWhile
   return Count
 endFunction
@@ -456,15 +459,10 @@ sslBaseAnimation[] function GetSlots(int page = 1, int perpage = 125)
   if page > PageCount(perpage) || page < 1
     return sslUtility.AnimationArray(0)
   endIf
-  int n
-  sslBaseAnimation[] PageSlots
-  if page == PageCount(perpage)
-    n = Slotted
-    PageSlots = sslUtility.AnimationArray((Slotted - ((page - 1) * perpage)))
-  else
-    n = page * perpage
-    PageSlots = sslUtility.AnimationArray(perpage)
-  endIf
+  int first = (page - 1) * perpage
+  int remaining = PapyrusUtil.ClampInt(Slotted - first, 0, perpage)
+  int n = first + remaining
+  sslBaseAnimation[] PageSlots = sslUtility.AnimationArray(remaining)
   int i = PageSlots.Length
   while i
     i -= 1

@@ -24,6 +24,7 @@ namespace Papyrus::ThreadModel
         std::vector<RE::TESForm*> StripByDataEx(ALIASARGS, int32_t a_stripdata, std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite, std::vector<RE::TESForm*> a_mergewith);
 
         void EnjBarsUpdateSlider(ALIASARGS, float a_enjoyment, RE::BSFixedString a_interactions);
+        void EnjBarsUpdateValue(ALIASARGS, float a_enjoyment, RE::Actor* a_sampledActor, int32_t a_revision, int32_t a_sequence, bool a_refreshContacts);
         void RegisterRaiseEnjAttempt(ALIASARGS, float a_nextTimeCycle);
 
         inline bool Register(VM* a_vm)
@@ -39,6 +40,7 @@ namespace Papyrus::ThreadModel
             REGISTERFUNC(StripByDataEx, "sslActorAlias", false);
 
             REGISTERFUNC(EnjBarsUpdateSlider, "sslActorAlias", false);
+            REGISTERFUNC(EnjBarsUpdateValue, "sslActorAlias", false);
             REGISTERFUNC(RegisterRaiseEnjAttempt, "sslActorAlias", false);
 
             return true;
@@ -93,6 +95,9 @@ namespace Papyrus::ThreadModel
     RE::Actor* GetPartnerByInteractionTypeImpl(QUESTARGS, RE::Actor* a_actor, int32_t a_interType);
     std::vector<RE::Actor*> GetPartnersByInteractionTypeImpl(QUESTARGS, RE::Actor* a_actor, int32_t a_interType);
     float GetInteractionVelocityImpl(QUESTARGS, RE::Actor* a_actor, RE::Actor* a_partner, int32_t a_interType);
+    std::vector<bool> SampleActorInteractions(QUESTARGS, RE::Actor* a_actor, bool a_captureHud, int32_t a_revision, int32_t a_sequence);
+    void RegisterInteractionFactor(VM* a_vm);
+    float CalcInteractionFactorImpl(QUESTARGS, RE::Actor* a_actor, std::vector<bool> a_flags);
     RE::BSFixedString GetInteractionStringImpl(QUESTARGS, RE::Actor* a_actor);
     std::vector<RE::BSFixedString> GetInteractionStringArrayImpl(QUESTARGS, RE::Actor* a_actor);
     int GetSchlongSizeTierImpl(QUESTARGS, RE::Actor* a_actor);
@@ -164,6 +169,8 @@ namespace Papyrus::ThreadModel
         REGISTERFUNC(GetPartnerByInteractionTypeImpl, "sslThreadModel", true);
         REGISTERFUNC(GetPartnersByInteractionTypeImpl, "sslThreadModel", true);
         REGISTERFUNC(GetInteractionVelocityImpl, "sslThreadModel", true);
+        REGISTERFUNC(SampleActorInteractions, "sslThreadModel", true);
+        RegisterInteractionFactor(a_vm);
         REGISTERFUNC(GetInteractionStringImpl, "sslThreadModel", true);
         REGISTERFUNC(GetInteractionStringArrayImpl, "sslThreadModel", true);
         REGISTERFUNC(GetSchlongSizeTierImpl, "sslThreadModel", true);

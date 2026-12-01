@@ -543,19 +543,7 @@ Actor function LastActorInList(Actor ActorRef, string List)
 endFunction
 
 Actor function MostUsedPlayerSexPartner()
-	Actor[] list = SexLabStatistics.GetAllEncounters(Game.GetPlayer())
-	Actor ret = none
-	int max = 0
-	int i = 0
-	While (i < list.Length)
-		int met = SexLabStatistics.GetTimesMet(Game.GetPlayer(), list[i])
-		If (met > max)
-			max = met
-			ret = list[i]
-		EndIf
-		i += 1
-	EndWhile
-	return ret
+	return SexLabStatistics.GetMostFrequentEncounterPartner(Game.GetPlayer())
 endFunction
 Actor function MostUsedPlayerSexPartner2()
 	return MostUsedPlayerSexPartner()	; Original code was 1:1 the same as above

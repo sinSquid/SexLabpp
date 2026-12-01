@@ -84,11 +84,12 @@ namespace Thread
             std::vector<const Registry::Scene*> compatible;
             compatible.reserve(a_scenes[i].size());
             for (const auto* it : a_scenes[i]) {
-                if (it->FindAssignments(fragments, true).empty()) {
-                    logger::warn("Scene {}, {} has no assignments.", it->id, it->name);
-                    continue;
-                } else if (it->RequiresFurniture() && a_furniturepref == FurniturePreference::Disallow) {
+                if (it->RequiresFurniture() && a_furniturepref == FurniturePreference::Disallow) {
                     logger::warn("Scene {}, {} requires furniture, but furniture is disallowed.", it->id, it->name);
+                    continue;
+                }
+                if (!it->HasAssignment(fragments)) {
+                    logger::warn("Scene {}, {} has no assignments.", it->id, it->name);
                     continue;
                 }
                 compatible.push_back(it);
@@ -109,7 +110,7 @@ namespace Thread
                     scenes[i] = lib->LookupScenes(pos, {}, subm);
                     std::erase_if(scenes[i], [&](const auto* scene) {
                         return (scene->RequiresFurniture() && a_furniturepref == FurniturePreference::Disallow) ||
-                               scene->FindAssignments(fragments, true).empty();
+                               !scene->HasAssignment(fragments);
                     });
                     if (!scenes[i].empty())
                         break;
@@ -407,6 +408,7 @@ namespace Thread
                 {
                     std::unique_lock lock{ _mInstances };
                     instances.emplace_back(std::move(instance));
+                    _needsFrameUpdate.store(true, std::memory_order_release);
                 }
                 if (!DispatchContinueSetup(a_linkedQst, true, revision)) {
                     FailSetup(a_linkedQst, a_ticket, revision);

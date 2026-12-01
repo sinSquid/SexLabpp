@@ -88,7 +88,7 @@ namespace Thread::Interaction::NiSurface
             std::optional<OpeningShape> mouthOpening;
             std::optional<OpeningShape> vaginalOpening;
             std::optional<OpeningShape> analOpening;
-            std::vector<Interaction> interactions{};
+            void RecordInteraction(Interaction a_interaction);
 
             bool operator==(const Frame& a_rhs) const { return state == a_rhs.state; }
         };
@@ -103,7 +103,9 @@ namespace Thread::Interaction::NiSurface
         RE::NiPointer<RE::NiAVObject> root;
         Geometry::ActorGeometry geometry;
         stl::enumeration<Registry::Sex> sex;
-        std::set<Interaction> interactions{};
+        // Previous results remain readable during detection; swap only after motion filtering.
+        std::vector<Interaction> interactions;
+        std::vector<Interaction> pendingInteractions;
         std::map<std::tuple<RE::FormID, Interaction::Action, std::uint8_t>, MotionState> motionStates{};
 
         bool operator==(const ActorState& a_rhs) const { return actor == a_rhs.actor; }

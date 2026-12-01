@@ -55,7 +55,22 @@ def call(script, name, **kwargs):
 flags = Array([False] * 30)
 env['sslSystemConfig'] = NS(GetEnjoymentFactors=lambda: Array([5.] * 30))
 env['CalcInterVelocityFactor'] = lambda *a: 1.5
+# Empty flags have the native base contribution; batch parity is exercised in creature_tag_fallback.
+env['CalcInteractionFactorImpl'] = lambda actor, active: .25 if not any(active) else None
 base = call('sslThreadModel', 'CalcInteractionFactor', akPosition='horse', interActive=flags)
+if not args.baseline_ref:
+    # A custom controller's native dispatch declines the bulk formula. The
+    # original per-type virtual call must remain observable to the subclass.
+    selected = []
+    def custom_velocity(actor, index):
+        selected.append((actor,index))
+        return 2.0
+    env['CalcInteractionFactorImpl'] = lambda *args: -1.0
+    env['CalcInterVelocityFactor'] = custom_velocity
+    assert call('sslThreadModel','CalcInteractionFactor',akPosition='actor',interActive=Array([False,True])) == 2.75
+    assert selected == [('actor',1)]
+    env['CalcInteractionFactorImpl'] = lambda actor, active: .25 if not any(active) else None
+
 env['_EnjFactor'] = call('sslActorAlias', 'CalcContextEnjFactor', SameSexThread=False, WithLover=False)
 env['_CurrentInteractions'] = flags
 env['EnjFindConSubStatusMult'] = lambda: 1.

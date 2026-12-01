@@ -159,6 +159,9 @@ namespace Thread::Interaction
 
     float GetInteractionVelocityImpl(Thread::Instance* instance, RE::Actor* a_actor, RE::Actor* a_partner, int32_t interType);
     
+    uint32_t InteractionMask(const std::vector<bool>& a_flags);
+    std::string FormatInteractionMask(uint32_t a_mask);
+    std::array<float, kInterTypeCount> GetActorInteractionVelocities(Instance* a_instance, RE::Actor* a_actor, bool& a_registered);
     std::vector<RE::BSFixedString> GetInteractionStringArrayImpl(Thread::Instance* instance, RE::Actor* a_actor);
     std::string GetInteractionStringImpl(Thread::Instance* instance, RE::Actor* a_actor);
 

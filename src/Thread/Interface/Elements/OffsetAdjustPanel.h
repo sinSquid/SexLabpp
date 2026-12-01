@@ -58,11 +58,13 @@ namespace Thread::Interface
         void OnSetAdjustStageOnly(SceneHUD& a_hud, bool a_state);
 
         void RefreshTargets(SceneHUD& a_hud);
-        void RefreshValues(SceneHUD& a_hud, TargetItem& a_target);
+        void RefreshValues(TargetItem& a_target, const Registry::Scene* scene, const Registry::Stage* stage,
+            const std::vector<RE::Actor*>& actors, bool remap, bool newSetup);
         void RenderTargetCard(SceneHUD& a_hud, TargetItem& a_target, std::size_t a_targetIndex);
         bool OffsetTrack(UI::Scale& a_scale, const AxisDefinition& a_axis, AxisState& a_state, float a_width, bool& a_draggingOut);
 
         std::vector<TargetItem> _targets;
+        std::optional<std::pair<uint64_t, uint64_t>> _actorMapping;  // Setup ticket and assignment layout.
         bool _hasFurnitureCenter{ false };
         bool _adjustStageOnly{ false };
     };

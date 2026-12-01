@@ -9,6 +9,13 @@ namespace Thread::Interface
 
     namespace
     {
+        bool EdgeOutsideCanvas(const ImGuiMCP::ImVec2& from, const ImGuiMCP::ImVec2& to,
+            const ImGuiMCP::ImVec2& minimum, const ImGuiMCP::ImVec2& maximum, float margin)
+        {
+            return std::max(from.x, to.x) < minimum.x - margin || std::min(from.x, to.x) > maximum.x + margin ||
+                   std::max(from.y, to.y) < minimum.y - margin || std::min(from.y, to.y) > maximum.y + margin;
+        }
+
         constexpr float kGraphColumnSpacing = 88.0f;
         constexpr float kGraphRowSpacing = 36.0f;
         constexpr float kGraphNodeRadius = 6.0f;
@@ -716,20 +723,25 @@ namespace Thread::Interface
 
         const float radius = kGraphNodeRadius * scale.Factor() * std::clamp(_graphZoom, 0.5f, 1.0f);
 
+        // Expand the clip bounds to include the arrowhead, stroke and antialias fringe.
+        const float wingSize = scale.Px(4.0f);
+        const float edgeWidth = scale.Px(1.2f);
+        const float edgeMargin = radius + 2.0f * wingSize + edgeWidth + 2.0f;
         // Edges
         for (const auto& edge : _graphEdges) {
             const auto& from = _graphNodes[edge.from];
             const auto& to = _graphNodes[edge.to];
             const ImGuiMCP::ImVec2 a = worldToScreen(from.x, from.y);
             const ImGuiMCP::ImVec2 b = worldToScreen(to.x, to.y);
-            ImGuiMCP::ImDrawListManager::AddLine(dl, a, b, UI::Theme::Color.borderSubtle, scale.Px(1.2f));
+            if (EdgeOutsideCanvas(a, b, canvasMin, canvasMax, edgeMargin))
+                continue;
+            ImGuiMCP::ImDrawListManager::AddLine(dl, a, b, UI::Theme::Color.borderSubtle, edgeWidth);
 
             const float dx = b.x - a.x, dy = b.y - a.y;
             const float len = std::sqrt(dx * dx + dy * dy);
             if (len > 1.0f) {
                 const float ux = dx / len, uy = dy / len;
                 const ImGuiMCP::ImVec2 tip{ b.x - ux * radius, b.y - uy * radius };
-                const float wingSize = scale.Px(4.0f);
                 const ImGuiMCP::ImVec2 wLeft{ tip.x - ux * wingSize - uy * wingSize * 0.6f, tip.y - uy * wingSize + ux * wingSize * 0.6f };
                 const ImGuiMCP::ImVec2 wRight{ tip.x - ux * wingSize + uy * wingSize * 0.6f, tip.y - uy * wingSize - ux * wingSize * 0.6f };
                 ImGuiMCP::ImDrawListManager::AddTriangleFilled(dl, tip, wLeft, wRight, UI::Theme::Color.borderHovered);

@@ -76,12 +76,17 @@ namespace Registry
 
         _NODISCARD const AnimPackage* GetPackageFromScene(const Scene* a_scene) const;
         _NODISCARD const Scene* GetSceneById(const RE::BSFixedString& a_id) const;
+        void FilterSceneIds(std::vector<RE::BSFixedString>& a_ids) const;
+        _NODISCARD std::vector<const Scene*> ResolveSceneIds(const std::vector<RE::BSFixedString>& a_ids, std::vector<RE::BSFixedString>& a_missing) const;
         _NODISCARD const Scene* GetSceneByName(const RE::BSFixedString& a_id) const;
         _NODISCARD size_t GetSceneCount() const;
         bool ReadScene(const RE::BSFixedString& a_id, const std::function<void(const Scene*)>& a_func) const;
         void ReadScene(const Scene* a_scene, const std::function<void(const Scene*)>& a_func) const;
 
         bool EditScene(const RE::BSFixedString& a_id, const std::function<void(Scene*)>& a_func);
+        // nullopt means the ID was absent; false means the callback made no change.
+        std::optional<bool> EditSceneIfChanged(const RE::BSFixedString& a_id, const std::function<bool(Scene*)>& a_func);
+        bool EditSceneIfChanged(const Registry::Scene* a_scene, const std::function<bool(Scene*)>& a_func);
         void EditScene(const Registry::Scene* a_scene, const std::function<void(Scene*)>& a_func);
         bool ForEachPackage(std::function<bool(const AnimPackage*)> a_visitor) const;
         bool ForEachScene(std::function<bool(const Scene*)> a_visitor) const;
@@ -160,7 +165,13 @@ namespace Registry
         bool SaveVoices() const;
 
       private:
+        bool EditSceneIfChangedLocked(const Scene* a_scene, const std::function<bool(Scene*)>& a_func);
         mutable std::shared_mutex _mScenes{};
+        mutable std::mutex _sceneSaveMutex;
+        using SceneCountIndex = std::array<std::vector<const Scene*>, ActorFragment::MAX_ACTOR_COUNT + 1>;
+        std::optional<SceneCountIndex> scenesByActorCount;
+        using SceneNameIndex = std::unordered_map<RE::BSFixedString, const Scene*, std::hash<std::string_view>>;
+        std::optional<SceneNameIndex> scenesByName;
         std::vector<std::unique_ptr<AnimPackage>> packages;
         std::map<RE::BSFixedString, Scene*, FixedStringCompare> sceneMap;             // SceneId -> Scene
         std::unordered_map<const Scene*, const AnimPackage*> scenePackages;

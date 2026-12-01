@@ -58,19 +58,19 @@ namespace Papyrus::ThreadLibrary
         return Registry::FurnitureType::IsBedType(a_reference);
     }
 
-    std::vector<RE::Actor*> FindAvailableActors(VM* a_vm, StackID a_stackID, RE::TESQuest*, RE::TESObjectREFR* a_center, float a_radius, LegacySex a_targetsex,
-        RE::Actor* ignore_ref01, RE::Actor* ignore_ref02, RE::Actor* ignore_ref03, RE::Actor* ignore_ref04, RE::BSFixedString a_targetrace)
+    static RE::Actor* VisitAvailableActors(VM* a_vm, StackID a_stackID, RE::TESObjectREFR* a_center, float a_radius, LegacySex a_targetsex,
+        RE::Actor* ignore_ref01, RE::Actor* ignore_ref02, RE::Actor* ignore_ref03, RE::Actor* ignore_ref04, RE::BSFixedString a_targetrace, const auto& a_accept)
     {
         if (!a_center) {
             a_vm->TraceStack("Cannot find actor from a none reference", a_stackID);
-            return {};
+            return nullptr;
         } else if (a_targetsex < LegacySex::None || a_targetsex > LegacySex::CrtFemale) {
             const auto err = std::format("Invalid target sex. Argument should be in [{}; {}]", std::to_underlying(LegacySex::None), std::to_underlying(LegacySex::CrtFemale));
             a_vm->TraceStack(err.c_str(), a_stackID);
-            return {};
+            return nullptr;
         } else if (a_radius < 0) {
             a_vm->TraceStack("Cannot find actor in negative radius", a_stackID);
-            return {};
+            return nullptr;
         }
         const Registry::RaceKey targetrace{ a_targetrace.empty() ? "Human" : a_targetrace };
         const auto targetsex = [&]() {
@@ -83,7 +83,6 @@ namespace Papyrus::ThreadLibrary
             }
             return a_targetsex;
         }();
-        std::vector<RE::Actor*> ret{};
         const auto centerPosition = a_center->GetPosition();
         const auto& highactors = RE::ProcessLists::GetSingleton()->highActorHandles;
         for (auto&& handle : highactors) {
@@ -104,16 +103,29 @@ namespace Papyrus::ThreadLibrary
             if (!Registry::IsValidActor(actor.get()))
                 continue;
 
-            ret.push_back(actor.get());
+            if (a_accept(actor.get()))
+                return actor.get();
         }
-        return ret;
+        return nullptr;
+    }
+
+    std::vector<RE::Actor*> FindAvailableActors(VM* a_vm, StackID a_stackID, RE::TESQuest*, RE::TESObjectREFR* a_center, float a_radius, LegacySex a_targetsex,
+        RE::Actor* ignore_ref01, RE::Actor* ignore_ref02, RE::Actor* ignore_ref03, RE::Actor* ignore_ref04, RE::BSFixedString a_targetrace)
+    {
+        std::vector<RE::Actor*> result;
+        VisitAvailableActors(a_vm, a_stackID, a_center, a_radius, a_targetsex, ignore_ref01, ignore_ref02, ignore_ref03, ignore_ref04, a_targetrace,
+            [&](RE::Actor* actor) {
+                result.push_back(actor);
+                return false;
+            });
+        return result;
     }
 
     RE::Actor* FindAvailableActor(VM* a_vm, StackID a_stackID, RE::TESQuest*, RE::TESObjectREFR* a_center, float a_radius, LegacySex a_targetsex,
         RE::Actor* ignore_ref01, RE::Actor* ignore_ref02, RE::Actor* ignore_ref03, RE::Actor* ignore_ref04, RE::BSFixedString a_targetrace)
     {
-        auto valids = FindAvailableActors(a_vm, a_stackID, nullptr, a_center, a_radius, a_targetsex, ignore_ref01, ignore_ref02, ignore_ref03, ignore_ref04, a_targetrace);
-        return valids.empty() ? nullptr : valids[0];
+        return VisitAvailableActors(a_vm, a_stackID, a_center, a_radius, a_targetsex, ignore_ref01, ignore_ref02, ignore_ref03, ignore_ref04, a_targetrace,
+            [](RE::Actor*) { return true; });
     }
 
     RE::Actor* FindAvailableActorInFaction(VM* a_vm, StackID a_stackID, RE::TESQuest*, RE::TESFaction* a_faction, RE::TESObjectREFR* a_center, float a_radius, LegacySex a_targetsex,
@@ -123,16 +135,12 @@ namespace Papyrus::ThreadLibrary
             a_vm->TraceStack("Cannot find actor in none faction", a_stackID);
             return nullptr;
         }
-        auto valids = FindAvailableActors(a_vm, a_stackID, nullptr, a_center, a_radius, a_targetsex, ignore_ref01, ignore_ref02, ignore_ref03, ignore_ref04, a_targetrace);
-        for (auto&& actor : valids) {
-            if (a_samefloor && std::fabs(a_center->GetPositionZ() - actor->GetPositionZ()) > 200)
-                continue;
-            if (actor->IsInFaction(a_faction) != a_hasfaction)
-                continue;
-
-            return actor;
-        }
-        return nullptr;
+        return VisitAvailableActors(a_vm, a_stackID, a_center, a_radius, a_targetsex, ignore_ref01, ignore_ref02, ignore_ref03, ignore_ref04, a_targetrace,
+            [&](RE::Actor* actor) {
+                if (a_samefloor && std::fabs(a_center->GetPositionZ() - actor->GetPositionZ()) > 200)
+                    return false;
+                return actor->IsInFaction(a_faction) == a_hasfaction;
+            });
     }
 
     RE::Actor* FindAvailableActorWornForm(VM* a_vm, StackID a_stackID, RE::TESQuest*, uint32_t a_slotmask, RE::TESObjectREFR* a_center, float a_radius, LegacySex a_targetsex,
@@ -144,22 +152,20 @@ namespace Papyrus::ThreadLibrary
             return nullptr;
         }
         const auto slotmask = RE::BGSBipedObjectForm::BipedObjectSlot(a_slotmask);
-        const auto valids = FindAvailableActors(a_vm, a_stackID, nullptr, a_center, a_radius, a_targetsex, ignore_ref01, ignore_ref02, ignore_ref03, ignore_ref04, a_targetrace);
-        for (auto&& actor : valids) {
-            if (a_samefloor && std::fabs(a_center->GetPositionZ() - actor->GetPositionZ()) > 200)
-                continue;
-            const auto armo = actor->GetWornArmor(slotmask);
-            if (static_cast<bool>(armo) != a_shouldwear)
-                continue;
-            if (a_recognizenostrip) {
-                const auto kywdform = armo ? armo->As<RE::BGSKeywordForm>() : nullptr;
-                if (kywdform && kywdform->ContainsKeywordString("NoStrip"))
-                    continue;
-            }
-
-            return actor;
-        }
-        return nullptr;
+        return VisitAvailableActors(a_vm, a_stackID, a_center, a_radius, a_targetsex, ignore_ref01, ignore_ref02, ignore_ref03, ignore_ref04, a_targetrace,
+            [&](RE::Actor* actor) {
+                if (a_samefloor && std::fabs(a_center->GetPositionZ() - actor->GetPositionZ()) > 200)
+                    return false;
+                const auto armo = actor->GetWornArmor(slotmask);
+                if (static_cast<bool>(armo) != a_shouldwear)
+                    return false;
+                if (a_recognizenostrip && armo) {
+                    const auto keywords = armo->As<RE::BGSKeywordForm>();
+                    if (keywords && keywords->ContainsKeywordString("NoStrip"))
+                        return false;
+                }
+                return true;
+            });
     }
 
     std::vector<RE::Actor*> FindAvailablePartners(VM* a_vm, StackID a_stackID, RE::TESQuest*,

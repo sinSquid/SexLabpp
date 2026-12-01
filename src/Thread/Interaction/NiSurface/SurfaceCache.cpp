@@ -27,14 +27,16 @@ namespace Thread::Interaction::NiSurface::Geometry
         }
 
         // Equipped-part pointer identity is a cheap signal that Skyrim has finished replacing actor geometry.
-        std::uint64_t GetBipedSignature(RE::Actor* a_actor)
+        std::uint64_t GetBipedSignature(RE::Actor* a_actor, std::optional<std::uint64_t>& a_signature)
         {
+            if (a_signature)
+                return *a_signature;
             if (!a_actor) {
-                return 0;
+                return a_signature.emplace(0);
             }
             const auto& biped = a_actor->GetBiped();
             if (!biped) {
-                return 0;
+                return a_signature.emplace(0);
             }
             std::uint64_t result = 0xCBF29CE484222325ULL;
             HashValue(result, reinterpret_cast<std::uintptr_t>(biped.get()));
@@ -43,7 +45,7 @@ namespace Thread::Interaction::NiSurface::Geometry
                 HashValue(result, reinterpret_cast<std::uintptr_t>(object.part));
                 HashValue(result, reinterpret_cast<std::uintptr_t>(object.addon));
             }
-            return result;
+            return a_signature.emplace(result);
         }
 
         // Asset paths are case-insensitive and may use either slash style.
@@ -711,6 +713,7 @@ namespace Thread::Interaction::NiSurface::Geometry
                         bone = std::prev(bones.end());
                     }
                     sample.influences.push_back({ static_cast<std::uint16_t>(std::distance(bones.begin(), bone)), influence.weight });
+                    sample.totalWeight += influence.weight;
                 }
                 landmarks[landmark].samples.push_back(std::move(sample));
             }
@@ -799,13 +802,11 @@ namespace Thread::Interaction::NiSurface::Geometry
         for (std::size_t landmarkIndex = 0; landmarkIndex < landmarks.size(); ++landmarkIndex) {
             for (const auto& sample : landmarks[landmarkIndex].samples) {
                 RE::NiPoint3 position{};
-                float totalWeight = 0.0f;
                 for (const auto& influence : sample.influences) {
                     position += (bones[influence.bone].transform * sample.local) * influence.weight;
-                    totalWeight += influence.weight;
                 }
-                if (totalWeight > FLT_EPSILON) {
-                    points[landmarkIndex] += position / totalWeight;
+                if (sample.totalWeight > FLT_EPSILON) {
+                    points[landmarkIndex] += position / sample.totalWeight;
                 }
             }
             points[landmarkIndex] /= static_cast<float>(landmarks[landmarkIndex].samples.size());

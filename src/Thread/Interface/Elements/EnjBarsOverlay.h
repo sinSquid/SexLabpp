@@ -19,7 +19,7 @@ namespace Thread::Interface
       public:
         void Init(Instance& a_instance);
         void Render(SceneHUD& a_hud);
-        void UpdateSlider(RE::Actor* a_actor, float a_enjoyment, RE::BSFixedString a_interactions);
+        void UpdateSlider(RE::Actor* a_actor, float a_enjoyment, RE::BSFixedString a_interactions, std::optional<uint32_t> a_mask);
         void UpdateHighlightedPartner(RE::Actor* a_partner);
         void RegisterRaiseEnjAttempt(SceneHUD& a_hud, RE::Actor* a_actor, float a_nextTimeCycle);
 
@@ -33,6 +33,9 @@ namespace Thread::Interface
             float displayedFill{ 0.0f };
             float trailingFill{ 0.0f };
             char interactions[128]{};
+            RE::BSFixedString sourceText;
+            std::optional<uint32_t> sourceMask;
+            bool textDirty{ false };
             bool isTarget{ false };
             bool isGameDpt{ false };
         };

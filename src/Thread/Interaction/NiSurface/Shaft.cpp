@@ -10,11 +10,11 @@ namespace Thread::Interaction::NiSurface::Geometry
         constexpr float MIN_SHAFT_LENGTH{ 13.0f };
     }
 
-    Shaft::Shaft(RE::Actor* a_actor, RE::NiPointer<RE::NiNode> a_baseNode, const glm::mat3& a_rotation) :
+    Shaft::Shaft(RE::Actor* a_actor, RE::NiPointer<RE::NiNode> a_baseNode, const glm::mat3& a_rotation, std::uint64_t a_equipmentSignature) :
       ownerActor(a_actor),
       skeletonNodes({ a_baseNode }),
       rotation({ a_rotation[0].x, a_rotation[0].y, a_rotation[0].z }, { a_rotation[1].x, a_rotation[1].y, a_rotation[1].z }, { a_rotation[2].x, a_rotation[2].y, a_rotation[2].z }),
-      equipmentSignature(GetBipedSignature(a_actor))
+      equipmentSignature(a_equipmentSignature)
     {
         assert(a_baseNode);
         DiscoverSurface(a_actor);
@@ -328,6 +328,7 @@ namespace Thread::Interaction::NiSurface::Geometry
                     slot = static_cast<std::uint16_t>(std::distance(result.bones.begin(), bone));
                 }
                 sample.influences.push_back({ slot, influence.weight });
+                sample.totalWeight += influence.weight;
             }
             return sample;
         };
@@ -398,19 +399,19 @@ namespace Thread::Interaction::NiSurface::Geometry
         return true;
     }
 
-    void Shaft::UpdateCollisionShape()
+    void Shaft::UpdateCollisionShape(std::optional<std::uint64_t>& a_frameEquipmentSignature)
     {
+        fittedSegment.reset();
         if (surface && (!surface->geometry || !surface->geometry->parent || surface->geometry->GetGeometryRuntimeData().skinInstance.get() != surface->skinInstance)) {
             // Re-arm discovery when an equipped shaft is replaced or removed during a scene.
             surface.reset();
             collisionShape.reset();
-            equipmentSignature = GetBipedSignature(ownerActor);
             stableEquipmentFrames = 0;
             surfaceSearchPending = true;
         }
 
         if (!surface) {
-            const auto currentSignature = GetBipedSignature(ownerActor);
+            const auto currentSignature = GetBipedSignature(ownerActor, a_frameEquipmentSignature);
             if (currentSignature != equipmentSignature) {
                 equipmentSignature = currentSignature;
                 stableEquipmentFrames = 0;
@@ -469,15 +470,13 @@ namespace Thread::Interaction::NiSurface::Geometry
             for (std::size_t i = 0; i < a_ring.samples.size(); ++i) {
                 const auto& sample = a_ring.samples[i];
                 RE::NiPoint3 position{};
-                float totalWeight = 0.0f;
                 for (const auto& influence : sample.influences) {
                     position += (surface->bones[influence.bone].transform * sample.local) * influence.weight;
-                    totalWeight += influence.weight;
                 }
-                if (totalWeight <= FLT_EPSILON) {
+                if (sample.totalWeight <= FLT_EPSILON) {
                     return false;
                 }
-                a_ring.worldPositions[i] = position / totalWeight;
+                a_ring.worldPositions[i] = position / sample.totalWeight;
             }
             return true;
         };
@@ -566,6 +565,9 @@ namespace Thread::Interaction::NiSurface::Geometry
             }
         default:
             {
+                const bool reuse = !Settings::bAdjustNodes;
+                if (reuse && fittedSegment)
+                    return *fittedSegment;
                 std::vector<Eigen::Vector3f> argV{};
                 argV.reserve(skeletonNodes.size());
                 for (auto&& node : skeletonNodes) {
@@ -574,7 +576,12 @@ namespace Thread::Interaction::NiSurface::Geometry
                     auto argT = GeometryMath::ToEigen(node->world.translate);
                     argV.push_back(argT);
                 }
-                return GeometryMath::LeastSquares(argV, MIN_SHAFT_LENGTH);
+                const auto segment = GeometryMath::LeastSquares(argV, MIN_SHAFT_LENGTH);
+                if (reuse)
+                    fittedSegment = segment;
+                else
+                    fittedSegment.reset();
+                return segment;
             }
         }
     }

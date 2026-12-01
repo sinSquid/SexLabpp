@@ -623,14 +623,19 @@ int Function GetEmptySlot(Actor akTarget, bool isFemale, String asArea, String a
 	; The slot holding this type's previous layer wins over a free one, wherever it sits. Taking the first
 	; free slot from the top moved the type to a slot another type had just given up, and the layer in its
 	; old slot stayed for good: removal only looks for the texture applied last
+	bool traceSlots = InDebugMode
 	int free = -1
 	int i = GetNumSlots(asArea)
 	While (i > 0)
 		i -= 1
 		String TexPath = NiOverride.GetNodeOverrideString(akTarget, isFemale, asArea + " [ovl" + i + "]", 9, 0)
-		Log("GetEmptySlot(): akTarget: " + akTarget.GetBaseObject().GetName() + ". Slot: " + i + ". TexPath: " + TexPath)
+		If (traceSlots)
+			Log("GetEmptySlot(): akTarget: " + akTarget.GetBaseObject().GetName() + ". Slot: " + i + ". TexPath: " + TexPath)
+		EndIf
 		If (asLastEffect != "" && TexPath == asLastEffect)
-			Log("GetEmptySlot(): Slot " + i + " chosen for area: " + asArea + " on " + akTarget.GetLeveledActorBase().GetName())
+			If (traceSlots)
+				Log("GetEmptySlot(): Slot " + i + " chosen for area: " + asArea + " on " + akTarget.GetLeveledActorBase().GetName())
+			EndIf
 			Return i
 		ElseIf (free == -1 && (TexPath == "" || TexPath == "actors\\character\\overlays\\default.dds"))
 			free = i
@@ -641,7 +646,9 @@ int Function GetEmptySlot(Actor akTarget, bool isFemale, String asArea, String a
 		EndIf
 	EndWhile
 	If (free != -1)
-		Log("GetEmptySlot(): Slot " + free + " chosen for area: " + asArea + " on " + akTarget.GetLeveledActorBase().GetName())
+		If (traceSlots)
+			Log("GetEmptySlot(): Slot " + free + " chosen for area: " + asArea + " on " + akTarget.GetLeveledActorBase().GetName())
+		EndIf
 		Return free
 	EndIf
 	Log("GetEmptySlot(): Error: Could not find a free slot in area: " + asArea)

@@ -123,19 +123,19 @@ std::optional<ObjectBound> ObjectBound::MakeBoundingBox(RE::NiNode* a_niobj)
 
     auto glmBodyPosition = glm::vec3(bodyPosition[0], bodyPosition[1], bodyPosition[2]) * scaleInverse;
 
-    // A world AABB must enclose all eight transformed local corners. Rotation
-    // does not preserve the ordering of a pair of opposite corners.
-    bound.worldBoundMin = glm::vec3{ std::numeric_limits<float>::max() };
-    bound.worldBoundMax = glm::vec3{ std::numeric_limits<float>::lowest() };
-    for (unsigned corner = 0; corner < 8; ++corner) {
-        const glm::vec3 local{
-            corner & 1 ? bound.boundMax.x : bound.boundMin.x,
-            corner & 2 ? bound.boundMax.y : bound.boundMin.y,
-            corner & 4 ? bound.boundMax.z : bound.boundMin.z
-        };
-        const auto world = glmBodyPosition + Misc::Math::RotateVector(bound.rotation, local + glmLocalTRotated);
-        bound.worldBoundMin = glm::min(bound.worldBoundMin, world);
-        bound.worldBoundMax = glm::max(bound.worldBoundMax, world);
+    // Project the local intervals onto each world axis. Each extreme uses the
+    // same three corner terms as the eight-corner loop, with one rotation matrix.
+    const glm::mat3 rotation = glm::eulerAngleXYZ(bound.rotation.x, bound.rotation.y, bound.rotation.z);
+    const auto low = bound.boundMin + glmLocalTRotated;
+    const auto high = bound.boundMax + glmLocalTRotated;
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 row{ rotation[0][axis], rotation[1][axis], rotation[2][axis] };
+        const auto a = row * low;
+        const auto b = row * high;
+        const auto minimum = glm::min(a, b);
+        const auto maximum = glm::max(a, b);
+        bound.worldBoundMin[axis] = glmBodyPosition[axis] + ((minimum.x + minimum.y) + minimum.z);
+        bound.worldBoundMax[axis] = glmBodyPosition[axis] + ((maximum.x + maximum.y) + maximum.z);
     }
 
     return bound;

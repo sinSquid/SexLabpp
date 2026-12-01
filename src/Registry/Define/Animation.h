@@ -119,6 +119,7 @@ namespace Registry
 
         _NODISCARD REX::EnumSet<FurnitureType::Value> GetFurnitureTypes() const;
         // First-only queries test compatibility; full queries retain score ordering.
+        _NODISCARD bool HasAssignment(const std::vector<ActorFragment>& a_fragments) const;
         _NODISCARD std::vector<std::vector<RE::Actor*>> FindAssignments(const std::vector<ActorFragment>& a_fragments, bool a_firstOnly = false) const;
 
         _NODISCARD size_t GetNumStages() const;
@@ -179,6 +180,9 @@ namespace Registry
         std::string_view GetHash() const { return hash; }
 
       public:
+        // Protected by Library::_mScenes. The first save publishes the full settings file.
+        mutable uint64_t editGeneration{ 1 };
+        mutable uint64_t savedGeneration{ 0 };
         std::vector<std::unique_ptr<Scene>> scenes;
 
       private:

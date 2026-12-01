@@ -7,7 +7,8 @@ namespace Registry
 {
     std::vector<const Scene*> Library::LookupScenes(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string_view>& a_tags, const std::vector<RE::Actor*>& a_submissives) const
     {
-        const auto tStart = std::chrono::high_resolution_clock::now();
+        const bool traceQuery = Settings::bDebugMode.load(std::memory_order_relaxed) || spdlog::should_log(spdlog::level::debug);
+        const auto start = traceQuery ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         std::vector<ActorFragment> fragments;
         fragments.reserve(std::min<std::size_t>(a_actors.size(), ActorFragment::MAX_ACTOR_COUNT));
         for (auto* actor : a_actors) {
@@ -21,54 +22,63 @@ namespace Registry
         }
         if (fragments.empty())
             return {};
-        const auto hash = ActorFragment::MakeFragmentHash(std::move(fragments));
+        const auto hash = ActorFragment::MakeFragmentHash(fragments);
         TagDetails tags{ a_tags };
-        const auto tagstr = std::format("[{}]", Util::StringJoin(a_tags, ", "));
-
-        const std::shared_lock lock{ _mScenes };
-        const auto where = this->scenes.find(hash);
-        if (where == this->scenes.end()) {
-            logger::warn("Invalid query: [{} | {} | {}]; No animations for given actors", a_actors.size(), hash.to_string(), tagstr);
-            return {};
+        const auto describeTags = [&] { return Util::StringJoin(a_tags, ", "); };
+        size_t bucketSize;
+        size_t enabled = 0;
+        std::vector<const Scene*> ret;
+        {
+            std::shared_lock lock{ _mScenes };
+            const auto where = scenes.find(hash);
+            if (where == scenes.end()) {
+                lock.unlock();
+                logger::warn("Invalid query: [{} | {} | [{}]]; No animations for given actors", a_actors.size(), hash.to_string(), describeTags());
+                return {};
+            }
+            bucketSize = where->second.size();
+            ret.reserve(bucketSize);
+            for (const auto* scene : where->second) {
+                if (!scene->IsEnabled() || scene->IsPrivate())
+                    continue;
+                ++enabled;
+                if (scene->IsCompatibleTags(tags))
+                    ret.push_back(scene);
+            }
         }
-        const auto& rawScenes = where->second;
-
-        std::vector<const Scene*> ret{};
-        ret.reserve(rawScenes.size());
-        std::copy_if(rawScenes.begin(), rawScenes.end(), std::back_inserter(ret), [&](Scene* a_scene) {
-            return a_scene->IsEnabled() && !a_scene->IsPrivate();
-        });
-        if (ret.empty()) {
-            logger::warn("Invalid query: [{} | {} | {}]; 0/{} animations are enabled", a_actors.size(), hash.to_string(), tagstr, where->second.size());
-            return {};
+        if (enabled == 0) {
+            logger::warn("Invalid query: [{} | {} | [{}]]; 0/{} animations are enabled", a_actors.size(), hash.to_string(), describeTags(), bucketSize);
+        } else if (ret.empty()) {
+            logger::warn("Invalid query: [{} | {} | [{}]]; 0/{} animations use requested tags", a_actors.size(), hash.to_string(), describeTags(), enabled);
+        } else if (traceQuery) {
+            const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+            logger::info("Found {} scenes for query [{} | {} | [{}]] actors in {}ms", ret.size(), a_actors.size(), hash.to_string(), describeTags(), elapsed.count());
         }
-        const auto removed = std::erase_if(ret, [&](const Scene* a_scene) {
-            return !a_scene->IsCompatibleTags(tags);
-        });
-        if (ret.empty()) {
-            logger::warn("Invalid query: [{} | {} | {}]; 0/{} animations use requested tags", a_actors.size(), hash.to_string(), tagstr, removed);
-            return {};
-        }
-        const auto tEnd = std::chrono::high_resolution_clock::now();
-        std::chrono::duration<double, std::milli> ms = tEnd - tStart;
-        logger::info("Found {} scenes for query [{} | {} | {}] actors in {}ms", ret.size(), a_actors.size(), hash.to_string(), tagstr, ms.count());
         return ret;
     }
 
     std::vector<const Scene*> Library::GetByTags(int32_t a_positions, const std::vector<std::string_view>& a_tags) const
     {
+        if (a_positions < 1 || static_cast<size_t>(a_positions) > ActorFragment::MAX_ACTOR_COUNT)
+            return {};
         TagDetails tags{ a_tags };
-        std::vector<const Scene*> ret{};
+        std::vector<const Scene*> ret;
         const std::shared_lock lock{ _mScenes };
-        ret.reserve(sceneMap.size() >> 5);
-        for (auto&& [key, scene] : sceneMap) {
-            if (!scene->IsEnabled() || scene->IsPrivate())
-                continue;
-            if (scene->positions.size() != a_positions)
-                continue;
-            if (!scene->IsCompatibleTags(tags))
-                continue;
-            ret.push_back(scene);
+        const auto append = [&](const Scene* scene) {
+            if (scene->IsEnabled() && !scene->IsPrivate() && scene->IsCompatibleTags(tags))
+                ret.push_back(scene);
+        };
+        if (scenesByActorCount) {
+            const auto& candidates = (*scenesByActorCount)[a_positions];
+            ret.reserve(candidates.size() >> 3);
+            for (const auto* scene : candidates)
+                append(scene);
+        } else {
+            // Queries during package publication see the same current winners.
+            for (const auto& [id, scene] : sceneMap) {
+                if (scene->positions.size() == static_cast<size_t>(a_positions))
+                    append(scene);
+            }
         }
         return ret;
     }
@@ -87,9 +97,38 @@ namespace Registry
         return where != sceneMap.end() ? where->second : nullptr;
     }
 
+    void Library::FilterSceneIds(std::vector<RE::BSFixedString>& a_ids) const
+    {
+        if (a_ids.empty())
+            return;
+        const std::shared_lock lock{ _mScenes };
+        std::erase_if(a_ids, [&](const auto& id) { return !sceneMap.contains(id); });
+    }
+
+    std::vector<const Scene*> Library::ResolveSceneIds(const std::vector<RE::BSFixedString>& a_ids, std::vector<RE::BSFixedString>& a_missing) const
+    {
+        if (a_ids.empty())
+            return {};
+        std::vector<const Scene*> resolved;
+        resolved.reserve(a_ids.size());
+        const std::shared_lock lock{ _mScenes };
+        for (const auto& id : a_ids) {
+            const auto where = sceneMap.find(id);
+            if (where != sceneMap.end())
+                resolved.push_back(where->second);
+            else
+                a_missing.push_back(id);
+        }
+        return resolved;
+    }
+
     const Scene* Library::GetSceneByName(const RE::BSFixedString& a_name) const
     {
         std::shared_lock lock{ _mScenes };
+        if (scenesByName) {
+            const auto where = scenesByName->find(a_name);
+            return where == scenesByName->end() ? nullptr : where->second;
+        }
         for (auto&& package : packages) {
             for (auto&& scene : package->scenes) {
                 if (a_name == RE::BSFixedString(scene->name))
@@ -132,9 +171,42 @@ namespace Registry
         a_func(a_scene);
     }
 
+    std::optional<bool> Library::EditSceneIfChanged(const RE::BSFixedString& a_id, const std::function<bool(Scene*)>& a_func)
+    {
+        const std::unique_lock lock{ _mScenes };
+        const auto scene = sceneMap.find(a_id);
+        if (scene == sceneMap.end()) {
+            logger::error("Scene {} not found", a_id.c_str());
+            return std::nullopt;
+        }
+
+        return EditSceneIfChangedLocked(scene->second, a_func);
+    }
+
+    bool Library::EditSceneIfChanged(const Registry::Scene* a_scene, const std::function<bool(Scene*)>& a_func)
+    {
+        const std::unique_lock lock{ _mScenes };
+        return EditSceneIfChangedLocked(a_scene, a_func);
+    }
+
+    bool Library::EditSceneIfChangedLocked(const Scene* a_scene, const std::function<bool(Scene*)>& a_func)
+    {
+        const auto owner = scenePackages.find(a_scene);
+        const auto package = owner == scenePackages.end() ? nullptr : owner->second;
+        // A throwing callback might have modified the scene before it failed.
+        if (package)
+            ++package->editGeneration;
+        const bool changed = a_func(const_cast<Scene*>(a_scene));
+        if (package && !changed)
+            --package->editGeneration;
+        return changed;
+    }
+
     void Library::EditScene(const Registry::Scene* a_scene, const std::function<void(Scene*)>& a_func)
     {
         std::unique_lock lock{ _mScenes };
+        if (const auto owner = scenePackages.find(a_scene); owner != scenePackages.end())
+            ++owner->second->editGeneration;
         const auto scene = const_cast<Scene*>(a_scene);
         a_func(scene);
     }

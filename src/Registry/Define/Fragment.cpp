@@ -199,18 +199,72 @@ namespace Registry
         return std::vector<ActorFragment>(ret.begin(), ret.end());
     }
 
-    ActorFragment::FragmentHash ActorFragment::MakeFragmentHash(std::vector<ActorFragment> a_fragments)
+    namespace
+    {
+        using FragmentValues = std::array<ActorFragment::ValueType, ActorFragment::MAX_ACTOR_COUNT>;
+
+        ActorFragment::FragmentHash PackFragmentHash(FragmentValues values, size_t count)
+        {
+            std::sort(values.begin(), values.begin() + count);
+            ActorFragment::FragmentHash result;
+            for (size_t i = 0; i < ActorFragment::MAX_ACTOR_COUNT; ++i) {
+                result <<= ActorFragment::MAX_FRAGMENT_BITS;
+                if (i < count)
+                    result |= values[i];
+            }
+            return result;
+        }
+    }
+
+    ActorFragment::FragmentHash ActorFragment::MakeFragmentHash(std::span<const ActorFragment> a_fragments)
     {
         assert(a_fragments.size() <= MAX_ACTOR_COUNT);
-        std::sort(a_fragments.begin(), a_fragments.end());
-        FragmentHash ret = a_fragments.front().value.underlying();
-        for (size_t i = 1; i < MAX_ACTOR_COUNT; i++) {
-            ret <<= MAX_FRAGMENT_BITS;
-            if (i < a_fragments.size()) {
-                ret |= a_fragments[i].value.underlying();
+        if (a_fragments.size() > MAX_ACTOR_COUNT)
+            return {};
+        FragmentValues values{};
+        for (size_t i = 0; i < a_fragments.size(); ++i)
+            values[i] = a_fragments[i].value.underlying();
+        return PackFragmentHash(values, a_fragments.size());
+    }
+
+    std::unordered_set<ActorFragment::FragmentHash> ActorFragment::MakeSceneHashes(const std::vector<std::vector<ActorFragment>>& a_choices)
+    {
+        std::unordered_set<FragmentHash> hashes;
+        const auto count = a_choices.size();
+        if (!count || count > MAX_ACTOR_COUNT)
+            return hashes;
+
+        // Equal choice lists are interchangeable because the packed key sorts the
+        // fragments. Visit one representative of each permutation of those slots.
+        std::array<size_t, MAX_ACTOR_COUNT> previousEqual{};
+        for (size_t i = 0; i < count; ++i) {
+            if (a_choices[i].empty())
+                return hashes;
+            previousEqual[i] = i;
+            for (size_t j = i; j > 0; --j) {
+                if (a_choices[i] == a_choices[j - 1]) {
+                    previousEqual[i] = j - 1;
+                    break;
+                }
             }
         }
-        return ret;
+
+        FragmentValues values{};
+        std::array<size_t, MAX_ACTOR_COUNT> selected{};
+        const auto visit = [&](auto&& self, size_t slot) -> void {
+            if (slot == count) {
+                hashes.insert(PackFragmentHash(values, count));
+                return;
+            }
+            const auto first = previousEqual[slot] == slot ? 0 : selected[previousEqual[slot]];
+            for (size_t i = first; i < a_choices[slot].size(); ++i) {
+                selected[slot] = i;
+                values[slot] = a_choices[slot][i].value.underlying();
+                self(self, slot + 1);
+            }
+        };
+        visit(visit, 0);
+        return hashes;
     }
 
     std::vector<ActorFragment> ActorFragment::MakeFragmentList(std::vector<RE::Actor*> a_actors, std::vector<RE::Actor*> a_submissives)

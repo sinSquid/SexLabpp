@@ -1,7 +1,6 @@
 #include "Library.h"
 
 #include "SceneIndexPublication.h"
-#include "Util/Combinatorics.h"
 #include "Util/StringUtil.h"
 #include "Util/RegistryYaml.h"
 #ifndef NOMINMAX
@@ -24,6 +23,20 @@ namespace Registry
 
     namespace
     {
+        struct SceneSettingsPathLess
+        {
+            bool operator()(const fs::path& a_left, const fs::path& a_right) const
+            {
+                return ::CompareStringOrdinal(a_left.c_str(), -1, a_right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
+            }
+        };
+
+        fs::path PackageSettingsPath(const fs::path& a_directory, const AnimPackage& a_package)
+        {
+            const auto filename = std::format("{}_{}.yaml", a_package.GetName().data(), a_package.GetHash());
+            return Util::RegistrySettingsPath(a_directory, filename);
+        }
+
         template <class Job>
         void QueueRegistryJob(std::vector<std::jthread>& a_workers, const Job& a_job)
         {
@@ -181,19 +194,13 @@ namespace Registry
                     positionFragments.reserve(scene->positions.size());
                     for (const auto& position : scene->positions)
                         positionFragments.push_back(position.data.Split());
-                    Combinatorics::ForEachCombination<ActorFragment>(positionFragments, [&](const std::vector<std::vector<ActorFragment>::const_iterator>& it) {
-                        std::vector<ActorFragment> argFragment{};
-                        argFragment.reserve(it.size());
-                        for (auto&& itF : it) {
-                            argFragment.emplace_back(*itF);
-                        }
-                        sceneKeys[i].insert(ActorFragment::MakeFragmentHash(std::move(argFragment)));
-                        return Combinatorics::CResult::Next;
-                    });
+                    sceneKeys[i] = ActorFragment::MakeSceneHashes(positionFragments);
                 }
                 {
                     const std::unique_lock lock{ _mScenes };
                     PublishScenePackage(std::move(package), sceneKeys, packages, scenes, sceneMap, scenePackages);
+                    scenesByActorCount.reset();
+                    scenesByName.reset();
                 }
                 logger::info("InitializeScenes: Finished parsing file {}", filename);
             } catch (const std::exception& e) {
@@ -208,6 +215,25 @@ namespace Registry
         for (const auto& file : files)
             load(file);
 #endif
+        // Build from the committed ID map, so duplicate IDs and result ordering
+        // agree with the original lookup even after a failed package publication.
+        RunRegistryJob("Failed to index scenes by actor count", [&] {
+            std::unique_lock lock{ _mScenes };
+            SceneCountIndex index;
+            for (const auto& [id, scene] : sceneMap)
+                index[scene->positions.size()].push_back(scene);
+            scenesByActorCount.emplace(std::move(index));
+        });
+        RunRegistryJob("Failed to index scenes by name", [&] {
+            std::unique_lock lock{ _mScenes };
+            SceneNameIndex names;
+            names.reserve(sceneMap.size());
+            for (const auto& package : packages) {
+                for (const auto& scene : package->scenes)
+                    names.try_emplace(RE::BSFixedString{ scene->name }, scene.get());
+            }
+            scenesByName.emplace(std::move(names));
+        });
         InitializeSceneSettings();
     }
 
@@ -217,6 +243,13 @@ namespace Registry
         if (!fs::exists(directory))
             return;
         std::unique_lock lock{ _mScenes };
+        std::map<fs::path, std::vector<const AnimPackage*>, SceneSettingsPathLess> filePackages;
+        for (const auto& package : packages) {
+            RunRegistryJob("Failed to identify animation package settings", [&] {
+                const auto filename = PackageSettingsPath(SCENE_USER_CONFIG, *package).filename();
+                filePackages[filename].push_back(package.get());
+            });
+        }
         for (const auto& file : fs::directory_iterator{ directory }) {
             if (const auto ext = file.path().extension(); ext != ".yaml" && ext != ".yml")
                 continue;
@@ -225,15 +258,32 @@ namespace Registry
                 const auto root = ReadRegistryYaml(file.path());
                 if (!root)
                     continue;
+                // A generated file belongs to its package(s). Match the last local ID
+                // in publication order, just as SaveScenes does for a shared filename.
+                std::unordered_map<std::string_view, Scene*> localScenes;
+                if (const auto group = filePackages.find(file.path().filename()); group != filePackages.end()) {
+                    for (const auto* package : group->second) {
+                        for (const auto& scene : package->scenes)
+                            localScenes.insert_or_assign(scene->id, scene.get());
+                    }
+                }
                 std::unordered_set<Scene*> applied;
                 for (const auto& entry : *root) {
                     if (!entry.first.IsScalar())
                         continue;
                     const auto& id = entry.first.Scalar();
-                    const auto found = sceneMap.find(RE::BSFixedString{ id.c_str() });
-                    if (found != sceneMap.end() && id == found->second->id && applied.insert(found->second).second) {
+                    Scene* target = nullptr;
+                    if (const auto local = localScenes.find(id); local != localScenes.end()) {
+                        target = local->second;
+                    } else {
+                        // Preserve standalone user YAML and entries referencing another package.
+                        const auto found = sceneMap.find(RE::BSFixedString{ id.c_str() });
+                        if (found != sceneMap.end() && id == found->second->id)
+                            target = found->second;
+                    }
+                    if (target && applied.insert(target).second) {
                         try {
-                            found->second->Load(entry.second);
+                            target->Load(entry.second);
                         } catch (const YAML::Exception& e) {
                             logger::error("InitializeScenes: Invalid settings for scene {} in {}: {}", id, filename, e.what());
                         }
@@ -607,23 +657,62 @@ namespace Registry
 
     bool Library::SaveScenes() const
     {
-        std::shared_lock lock{ _mScenes };
+        // Overlapping saves must never replace a newer snapshot with an older one.
+        const std::lock_guard saveLock{ _sceneSaveMutex };
+        struct FileGroup
+        {
+            std::vector<const AnimPackage*> owners;
+            bool edited{ false };
+        };
+        std::map<fs::path, FileGroup, SceneSettingsPathLess> files;
         std::atomic_bool allSaved{ true };
-        RunPackageJobs(packages, [&](const auto& p) {
-            bool saved = false;
-            RunRegistryJob("Failed to save animation package settings", [&]() {
-                const auto filename = std::format("{}_{}.yaml", p->GetName().data(), p->GetHash());
-                const auto filepath = Util::RegistrySettingsPath(SCENE_USER_CONFIG, filename);
-                YAML::Node data{};
-                for (auto&& scene : p->scenes) {
-                    auto node = data[scene->id];
-                    scene->Save(node);
-                }
-                saved = SaveRegistryYaml(filepath, data);
-            });
-            if (!saved) {
-                allSaved.store(false, std::memory_order_relaxed);
+        {
+            const std::shared_lock lock{ _mScenes };
+            for (const auto& package : packages) {
+                bool prepared = false;
+                RunRegistryJob("Failed to prepare animation package settings", [&] {
+                    auto& group = files[PackageSettingsPath(SCENE_USER_CONFIG, *package)];
+                    group.owners.push_back(package.get());
+                    group.edited |= package->savedGeneration != package->editGeneration;
+                    prepared = true;
+                });
+                if (!prepared)
+                    allSaved.store(false, std::memory_order_relaxed);
             }
+        }
+        std::vector<const decltype(files)::value_type*> pending;
+        for (const auto& file : files) {
+            std::error_code error;
+            if (file.second.edited || !fs::is_regular_file(RegistryIOPath(file.first), error))
+                pending.push_back(&file);
+        }
+        RunPackageJobs(pending, [&](const auto* file) {
+            bool saved = false;
+            RunRegistryJob("Failed to save animation package settings", [&] {
+                const auto& [path, group] = *file;
+                std::vector<uint64_t> generations;
+                generations.reserve(group.owners.size());
+                YAML::Node data;
+                {
+                    const std::shared_lock lock{ _mScenes };
+                    for (auto* package : group.owners) {
+                        generations.push_back(package->editGeneration);
+                        for (const auto& scene : package->scenes) {
+                            YAML::Node node;
+                            scene->Save(node);
+                            data[scene->id] = node;
+                        }
+                    }
+                }
+                saved = SaveRegistryYaml(path, data);
+                if (saved) {
+                    const std::unique_lock lock{ _mScenes };
+                    for (size_t i = 0; i < group.owners.size(); ++i)
+                        group.owners[i]->savedGeneration = generations[i];
+                }
+            });
+            if (!saved)
+                allSaved.store(false, std::memory_order_relaxed);
         }, 8);
         const bool saved = allSaved.load(std::memory_order_relaxed);
         if (saved)
