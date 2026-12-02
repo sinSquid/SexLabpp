@@ -22,6 +22,10 @@ namespace Papyrus::ThreadModel
 
         std::vector<RE::TESForm*> StripByData(ALIASARGS, int32_t a_stripdata, std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite);
         std::vector<RE::TESForm*> StripByDataEx(ALIASARGS, int32_t a_stripdata, std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite, std::vector<RE::TESForm*> a_mergewith);
+        std::vector<RE::TESForm*> StripByDataForSceneChange(ALIASARGS, int32_t a_stripdata, std::vector<uint32_t> a_defaults,
+            std::vector<uint32_t> a_overwrite, std::vector<RE::TESForm*> a_mergewith, RE::Actor* a_actor, int a_revision);
+        bool TrackSceneChangeAccessory(ALIASARGS, RE::Actor* a_actor, RE::TESForm* a_item, bool a_equip, int a_revision);
+        void ClearAllSceneEquipmentRefreshes();
 
         void EnjBarsUpdateSlider(ALIASARGS, float a_enjoyment, RE::BSFixedString a_interactions);
         void EnjBarsUpdateValue(ALIASARGS, float a_enjoyment, RE::Actor* a_sampledActor, int32_t a_revision, int32_t a_sequence, bool a_refreshContacts);
@@ -38,6 +42,8 @@ namespace Papyrus::ThreadModel
 
             REGISTERFUNC(StripByData, "sslActorAlias", false);
             REGISTERFUNC(StripByDataEx, "sslActorAlias", false);
+            REGISTERFUNC(StripByDataForSceneChange, "sslActorAlias", false);
+            REGISTERFUNC(TrackSceneChangeAccessory, "sslActorAlias", false);
 
             REGISTERFUNC(EnjBarsUpdateSlider, "sslActorAlias", false);
             REGISTERFUNC(EnjBarsUpdateValue, "sslActorAlias", false);
@@ -47,6 +53,8 @@ namespace Papyrus::ThreadModel
         }
     }  // namespace ActorAlias
 
+    bool CompleteSceneEquipmentRefresh(QUESTARGS, RE::Actor* a_actor, int a_revision, int a_ticket);
+    void DiscardSceneEquipmentRefresh(QUESTARGS, int a_revision);
     RE::BSFixedString GetActiveScene(QUESTARGS);
     RE::BSFixedString GetActiveStage(QUESTARGS);
     std::vector<RE::BSFixedString> GetPlayingScenes(QUESTARGS);
@@ -122,6 +130,8 @@ namespace Papyrus::ThreadModel
 
     inline bool Register(VM* a_vm)
     {
+        REGISTERFUNC(CompleteSceneEquipmentRefresh, "sslThreadModel", false);
+        REGISTERFUNC(DiscardSceneEquipmentRefresh, "sslThreadModel", true);
         REGISTERFUNC(GetActiveScene, "sslThreadModel", true);
         REGISTERFUNC(GetActiveStage, "sslThreadModel", true);
         REGISTERFUNC(GetPlayingScenes, "sslThreadModel", true);

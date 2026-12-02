@@ -1303,7 +1303,8 @@ State Animating
 		If (!IsCurrentPlayback(aiRevision))
 			return false
 		EndIf
-		If (asNewScene != currentScene)
+		bool switchScene = asNewScene != currentScene
+		If (switchScene)
 			bool changedScene = SetActiveScene(asNewScene)
 			If (!IsCurrentPlayback(aiRevision))
 				return false
@@ -1332,7 +1333,11 @@ State Animating
 			If (!IsCurrentPlayback(aiRevision))
 				return false
 			EndIf
-			ActorAlias[i].ResetPosition(strips_[i], sex_[i])
+			If (switchScene)
+				ActorAlias[i].ResetPositionForSceneChange(strips_[i], sex_[i], aiRevision)
+			Else
+				ActorAlias[i].ResetPosition(strips_[i], sex_[i])
+			EndIf
 			i += 1
 		EndWhile
 		If (!IsCurrentPlayback(aiRevision))
@@ -1653,7 +1658,9 @@ State Animating
 	EndFunction
 	Function EndAnimation(bool Quickly = false)
 		UnregisterForUpdate()
+		int endingPlayback = PlaybackRevision
 		PlaybackRevision += 1
+		DiscardSceneEquipmentRefresh(endingPlayback)
 		If ((sslSystemConfig.GetSettingInt("iClimaxType") == Config.CLIMAXTYPE_LEGACY) && (!_QuickResetScenes))
 			SendThreadEvent("OrgasmStart")
 			int i = 0
@@ -1773,6 +1780,17 @@ EndFunction
 bool Function ResetSceneAtStage(String asNewScene, String asStage, int aiRevision)
 	return false
 EndFunction
+Function OnSceneEquipmentRefresh(Actor akActor, int aiRevision, int aiTicket)
+	If (akActor && IsCurrentPlayback(aiRevision) && CompleteSceneEquipmentRefresh(akActor, aiRevision, aiTicket))
+		If (IsCurrentPlayback(aiRevision))
+			akActor.QueueNiNodeUpdate()
+		EndIf
+	EndIf
+EndFunction
+
+bool Function CompleteSceneEquipmentRefresh(Actor akActor, int aiRevision, int aiTicket) native
+Function DiscardSceneEquipmentRefresh(int aiRevision) native
+
 Function ResetStage()
 	Log("Cannot reset outside the playing state", "ResetStage()")
 EndFunction

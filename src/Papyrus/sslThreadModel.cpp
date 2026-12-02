@@ -14,6 +14,8 @@
 #include "Util/StringUtil.h"
 #include "Util/World.h"
 
+#include <limits>
+
 #undef GetObject  // WinGDI macro shadows BSScript::Variable::GetObject.
 
 using Offset = Registry::CoordinateType;
@@ -92,11 +94,121 @@ namespace Papyrus::ThreadModel
             return StripByDataEx(a_vm, a_stackID, a_alias, a_stripdata, a_defaults, a_overwrite, {});
         }
 
-        std::vector<RE::TESForm*> StripByDataEx(ALIASARGS,
+        namespace
+        {
+            enum SceneEquipmentChange : uint8_t
+            {
+                StripEquipment = 1,
+                EquipAccessory = 2,
+                UnequipAccessory = 4
+            };
+
+            struct SceneEquipmentRefresh
+            {
+                RE::BGSRefAlias* alias;
+                RE::ActorHandle actor;
+                uint64_t setupTicket;
+                int playbackRevision;
+                std::unordered_map<RE::FormID, uint8_t> pending;
+                int callbackTicket = 0;
+                bool refreshModel = false;
+            };
+
+            std::mutex sceneEquipmentMutex;
+            std::unordered_map<RE::FormID, SceneEquipmentRefresh> sceneEquipmentRefreshes;
+            int nextEquipmentCallback = 0;
+
+            bool IsEquipmentPlayback(RE::TESQuest* a_quest, int a_revision)
+            {
+                const auto script = Script::GetScriptObject(a_quest, "sslThreadModel");
+                const auto* revision = script ? script->GetProperty("PlaybackRevision") : nullptr;
+                return revision && revision->IsInt() && revision->GetSInt() == a_revision && script->currentState == "Animating";
+            }
+
+            bool TrackSceneEquipment(RE::BGSRefAlias* a_alias, RE::Actor* a_actor, int a_revision, RE::FormID a_item, SceneEquipmentChange a_change)
+            {
+                const auto actor = a_actor->GetHandle();
+                std::lock_guard lock(sceneEquipmentMutex);
+                const auto it = sceneEquipmentRefreshes.find(a_actor->formID);
+                if (it == sceneEquipmentRefreshes.end() || it->second.alias != a_alias || it->second.actor != actor ||
+                    it->second.playbackRevision != a_revision) {
+                    return false;
+                }
+                it->second.pending[a_item] |= a_change;
+                return true;
+            }
+
+            class SceneEquipmentEvents final : public RE::BSTEventSink<RE::TESEquipEvent>
+            {
+            public:
+                RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* a_event, RE::BSTEventSource<RE::TESEquipEvent>*) override
+                {
+                    using enum RE::BSEventNotifyControl;
+                    auto* actor = a_event && a_event->actor ? a_event->actor->As<RE::Actor>() : nullptr;
+                    if (!actor) {
+                        return kContinue;
+                    }
+
+                    RE::TESQuest* quest;
+                    int revision;
+                    int ticket;
+                    {
+                        std::lock_guard lock(sceneEquipmentMutex);
+                        const auto it = sceneEquipmentRefreshes.find(actor->formID);
+                        if (it == sceneEquipmentRefreshes.end() || it->second.actor != actor->GetHandle()) {
+                            return kContinue;
+                        }
+                        auto& refresh = it->second;
+                        const auto item = refresh.pending.find(a_event->baseObject);
+                        const uint8_t mask = a_event->equipped ? EquipAccessory : (StripEquipment | UnequipAccessory);
+                        if (item == refresh.pending.end() || !(item->second & mask)) {
+                            return kContinue;
+                        }
+                        refresh.refreshModel |= (item->second & mask & StripEquipment) != 0;
+                        item->second &= static_cast<uint8_t>(~mask);
+                        if (item->second == 0) {
+                            refresh.pending.erase(item);
+                        }
+                        if (refresh.callbackTicket != 0) {
+                            return kContinue;
+                        }
+                        if (nextEquipmentCallback == std::numeric_limits<int>::max()) {
+                            nextEquipmentCallback = 0;
+                        }
+                        ticket = refresh.callbackTicket = ++nextEquipmentCallback;
+                        quest = refresh.alias->owningQuest;
+                        revision = refresh.playbackRevision;
+                    }
+
+                    const auto script = Script::GetScriptObject(quest, "sslThreadModel");
+                    if (!script || !Script::DispatchMethodCall(script, "OnSceneEquipmentRefresh", Script::CallbackPtr{},
+                                       static_cast<RE::Actor*>(actor), int{ revision }, int{ ticket })) {
+                        std::lock_guard lock(sceneEquipmentMutex);
+                        const auto it = sceneEquipmentRefreshes.find(actor->formID);
+                        if (it != sceneEquipmentRefreshes.end() && it->second.callbackTicket == ticket) {
+                            it->second.callbackTicket = 0;
+                        }
+                    }
+                    return kContinue;
+                }
+            };
+
+            void RegisterSceneEquipmentEvents()
+            {
+                static SceneEquipmentEvents sink;
+                static std::once_flag registered;
+                std::call_once(registered, [] {
+                    RE::ScriptEventSourceHolder::GetSingleton()->AddEventSink<RE::TESEquipEvent>(&sink);
+                });
+            }
+        }
+
+        static std::vector<RE::TESForm*> ApplyStripPolicy(ALIASARGS,
             int32_t a_stripdata,
-            std::vector<uint32_t> a_defaults,       // use if a_stripData == default
-            std::vector<uint32_t> a_overwrite,      // use if exists
-            std::vector<RE::TESForm*> a_mergewith)  // [HighHeelSpell, WeaponRight, WeaponLeft, Armor...]
+            const std::vector<uint32_t>& a_defaults,   // use if a_stripData == default
+            const std::vector<uint32_t>& a_overwrite,  // use if exists
+            std::vector<RE::TESForm*> a_mergewith,      // [HighHeelSpell, WeaponRight, WeaponLeft, Armor...]
+            std::optional<int> a_sceneRevision, RE::Actor* a_expectedActor = nullptr)
         {
             using Strip = Registry::Position::StripData;
             using SlotMask = RE::BIPED_MODEL::BipedObjectSlot;
@@ -117,7 +229,7 @@ namespace Papyrus::ThreadModel
                 a_vm->TraceStack("ReferenceAlias must be filled with an actor reference", a_stackID);
                 return a_mergewith;
             }
-            if (!actor->IsHumanoid()) {
+            if ((a_sceneRevision && actor != a_expectedActor) || !actor->IsHumanoid()) {
                 return a_mergewith;
             }
             if (a_mergewith.size() < 3) {
@@ -176,6 +288,10 @@ namespace Papyrus::ThreadModel
                     }
                     break;
                 }
+                // The equipment event, not the engine return value, confirms deferred changes.
+                if (a_sceneRevision && !TrackSceneEquipment(a_alias, actor, *a_sceneRevision, form->formID, StripEquipment)) {
+                    break;
+                }
                 if (form->IsWeapon() && actor->GetActorRuntimeData().currentProcess) {
                     if (actor->GetActorRuntimeData().currentProcess->GetEquippedRightHand() == form)
                         a_mergewith[Right] = form;
@@ -198,8 +314,94 @@ namespace Papyrus::ThreadModel
                     return std::move(a) + ", " + std::format("{:X}", b);
                 });
             }());
-            actor->Update3DModel();
+            if (!a_sceneRevision) {
+                actor->Update3DModel();
+            }
             return a_mergewith;
+        }
+
+        std::vector<RE::TESForm*> StripByDataEx(ALIASARGS, int32_t a_stripdata,
+            std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite, std::vector<RE::TESForm*> a_mergewith)
+        {
+            return ApplyStripPolicy(a_vm, a_stackID, a_alias, a_stripdata, a_defaults, a_overwrite, std::move(a_mergewith), std::nullopt);
+        }
+
+        std::vector<RE::TESForm*> StripByDataForSceneChange(ALIASARGS, int32_t a_stripdata,
+            std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite, std::vector<RE::TESForm*> a_mergewith,
+            RE::Actor* a_actor, int a_revision)
+        {
+            if (!a_alias || !a_actor || a_alias->GetActorReference() != a_actor) {
+                return a_mergewith;
+            }
+
+            RegisterSceneEquipmentEvents();
+            {
+                const auto instance = Thread::Instance::GetInstance(a_alias->owningQuest);
+                if (!instance || !IsEquipmentPlayback(a_alias->owningQuest, a_revision)) {
+                    return a_mergewith;
+                }
+                const auto actor = a_actor->GetHandle();
+                std::lock_guard lock(sceneEquipmentMutex);
+                auto& refresh = sceneEquipmentRefreshes[a_actor->formID];
+                if (refresh.alias != a_alias || refresh.actor != actor || refresh.setupTicket != instance->GetSetupTicket() ||
+                    refresh.playbackRevision != a_revision) {
+                    refresh = SceneEquipmentRefresh{ a_alias, actor, instance->GetSetupTicket(), a_revision };
+                }
+            }
+            return ApplyStripPolicy(a_vm, a_stackID, a_alias, a_stripdata, a_defaults, a_overwrite, std::move(a_mergewith), a_revision, a_actor);
+        }
+
+        bool TrackSceneChangeAccessory(ALIASARGS, RE::Actor* a_actor, RE::TESForm* a_item, bool a_equip, int a_revision)
+        {
+            return a_alias && a_actor && a_item && a_alias->GetActorReference() == a_actor &&
+                TrackSceneEquipment(a_alias, a_actor, a_revision, a_item->formID, a_equip ? EquipAccessory : UnequipAccessory);
+        }
+
+        void ClearAllSceneEquipmentRefreshes()
+        {
+            std::lock_guard lock(sceneEquipmentMutex);
+            sceneEquipmentRefreshes.clear();
+        }
+
+        bool ConsumeSceneEquipmentRefresh(RE::TESQuest* a_quest, RE::Actor* a_actor, int a_revision, int a_ticket)
+        {
+            if (!a_actor || a_ticket <= 0) {
+                return false;
+            }
+
+            const auto instance = Thread::Instance::GetInstance(a_quest);
+            if (!instance || !IsEquipmentPlayback(a_quest, a_revision)) {
+                return false;
+            }
+            bool refreshModel;
+            {
+                std::lock_guard lock(sceneEquipmentMutex);
+                const auto it = sceneEquipmentRefreshes.find(a_actor->formID);
+                if (it == sceneEquipmentRefreshes.end()) {
+                    return false;
+                }
+                auto& refresh = it->second;
+                if (refresh.callbackTicket != a_ticket || refresh.playbackRevision != a_revision ||
+                    refresh.setupTicket != instance->GetSetupTicket() || refresh.actor != a_actor->GetHandle() ||
+                    refresh.alias->owningQuest != a_quest || refresh.alias->GetActorReference() != a_actor) {
+                    return false;
+                }
+                refresh.callbackTicket = 0;
+                refreshModel = std::exchange(refresh.refreshModel, false);
+            }
+            if (refreshModel) {
+                a_actor->Update3DModel();
+            }
+            return true;
+        }
+
+        void DiscardSceneEquipmentRefreshes(RE::TESQuest* a_quest, int a_revision)
+        {
+            const auto stateLock = Thread::Instance::LockState();
+            std::lock_guard lock(sceneEquipmentMutex);
+            std::erase_if(sceneEquipmentRefreshes, [=](const auto& a_entry) {
+                return a_entry.second.alias->owningQuest == a_quest && a_entry.second.playbackRevision == a_revision;
+            });
         }
 
         void EnjBarsUpdateSlider(ALIASARGS, float a_enjoyment, RE::BSFixedString a_interactions)
@@ -235,6 +437,16 @@ namespace Papyrus::ThreadModel
 
 #undef GET_POSITION
     }  // namespace ActorAlias
+
+    bool CompleteSceneEquipmentRefresh(QUESTARGS, RE::Actor* a_actor, int a_revision, int a_ticket)
+    {
+        return ActorAlias::ConsumeSceneEquipmentRefresh(a_qst, a_actor, a_revision, a_ticket);
+    }
+
+    void DiscardSceneEquipmentRefresh(QUESTARGS, int a_revision)
+    {
+        ActorAlias::DiscardSceneEquipmentRefreshes(a_qst, a_revision);
+    }
 
     RE::BSFixedString GetActiveScene(QUESTARGS)
     {

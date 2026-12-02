@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Papyrus/sslLibrary/Serialize.h"
+#include "Papyrus/sslThreadModel.h"
 #include "Papyrus/sslLibrary/sslActorLibrary.h"
 #include "Registry/Stats.h"
 #include "Thread/Collision/CollisionHandler.h"
@@ -98,6 +99,7 @@ namespace Serialization
         {
             Papyrus::ActorLibrary::ClearFxMutations();
             Thread::Instance::DiscardPlayerWeaponControl();
+            Papyrus::ThreadModel::ActorAlias::ClearAllSceneEquipmentRefreshes();
             Thread::Collision::CollisionHandler::Clear();
             Registry::Statistics::StatisticsData::GetSingleton()->Revert(a_intfc);
             Papyrus::Tracking::GetSingleton()->Revert(a_intfc);

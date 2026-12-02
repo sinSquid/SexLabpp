@@ -1038,6 +1038,32 @@ State Animating
 		_ActorRef.QueueNiNodeUpdate()
 	EndFunction
 
+	Function ResetPositionForSceneChange(int aiStripData, int aiPositionGenders, int aiRevision)
+		Actor actorRef = _ActorRef
+		If (!actorRef || !_Thread.IsCurrentPlayback(aiRevision))
+			return
+		EndIf
+		Form[] equipment = StripByDataForSceneChange(aiStripData, GetStripSettings(), _stripCstm, _equipment, actorRef, aiRevision)
+		If (actorRef != _ActorRef || !_Thread.IsCurrentPlayback(aiRevision))
+			return
+		EndIf
+		_stripData = aiStripData
+		_equipment = equipment
+		_useStrapon = _sex == 1 && Math.LogicalAnd(aiPositionGenders, 0x2) == 0
+		Form accessory = _Strapon
+		bool equipAccessory = _useStrapon
+		If (accessory && actorRef.IsEquipped(accessory) != equipAccessory && TrackSceneChangeAccessory(actorRef, accessory, equipAccessory, aiRevision))
+			If (actorRef != _ActorRef || accessory != _Strapon || equipAccessory != _useStrapon || !_Thread.IsCurrentPlayback(aiRevision))
+				return
+			EndIf
+			If (equipAccessory)
+				actorRef.EquipItem(accessory, true, true)
+			Else
+				actorRef.UnequipItem(accessory, true, true)
+			EndIf
+		EndIf
+	EndFunction
+
 	Function TryPauseAndUnlock()
 		GoToState(STATE_PAUSED)
 		UnlockActor()
@@ -1064,6 +1090,9 @@ EndFunction
 Function ResetPosition(int aiStripData, int aiPositionGenders)
 	Error("Cannot reset position outside of playing state", "ResetPosition()")
 EndFunction
+Function ResetPositionForSceneChange(int aiStripData, int aiPositionGenders, int aiRevision)
+	Error("Cannot reset position outside of playing state", "ResetPositionForSceneChange()")
+EndFunction
 function RefreshExpression()
 	int strength = CalcReaction()
 	RefreshExpressionEx(strength)
@@ -1089,6 +1118,8 @@ Function TryRefreshExpression()
 EndFunction
 
 Form[] Function StripByDataEx(int aiStripData, int[] aiDefaults, int[] aiOverwrites, Form[] akMergeWith) native
+Form[] Function StripByDataForSceneChange(int aiStripData, int[] aiDefaults, int[] aiOverwrites, Form[] akMergeWith, Actor akActor, int aiRevision) native
+bool Function TrackSceneChangeAccessory(Actor akActor, Form akItem, bool abEquip, int aiRevision) native
 
 ; ------------------------------------------------------- ;
 ; --- State Independent                               --- ;
