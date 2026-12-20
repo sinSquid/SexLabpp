@@ -47,6 +47,7 @@ namespace Registry::Animation
       name(a_legacyScene.name),
       positions(a_legacyScene.positions | std::views::transform([](const auto& pos) { return PositionMetaData{ pos }; }) | std::ranges::to<std::vector>()),
       tags(a_legacyScene.tags),
+      hasDefaultPositionAnnotations(std::ranges::any_of(positions, [](const auto& pos) { return !pos.GetAnnotations().empty(); })),
       isPrivate(a_legacyScene.isPrivate),
       allowBed(a_legacyScene.allowBed),
       furnitureOffset(a_legacyScene.furnitureOffset),
@@ -82,6 +83,11 @@ namespace Registry::Animation
                 fromIt->second->AddOutgoingEdge(toIt->second);
             }
         }
+        stageOrder.reserve(legacyToStage.size());
+        ForEachStage(start.lock().get(), [&](Stage* stage) {
+            stageOrder.push_back(stage);
+            return false;
+        });
     }
 
     bool Scene::HasAssignment(const std::vector<ActorFragment>& a_fragments) const
@@ -121,7 +127,8 @@ namespace Registry::Animation
             auto offset = a_node["scene_offset"];
             furnitureOffset.Save(offset);
         }
-        if (std::ranges::any_of(positions, [](const auto& position) { return !position.GetAnnotations().empty(); })) {
+        // A missing key inherits the package defaults. Empty rows explicitly clear them.
+        if (hasDefaultPositionAnnotations || std::ranges::any_of(positions, [](const auto& position) { return !position.GetAnnotations().empty(); })) {
             auto annotations = a_node["position_annotations"];
             for (const auto& position : positions) {
                 YAML::Node row(YAML::NodeType::Sequence);
@@ -150,12 +157,12 @@ namespace Registry::Animation
             furnitureOffset.Load(offset);
         if (auto annotations = a_node["annotations"]; annotations.IsDefined()) {
             tags.Load(annotations);
-        } else if (const auto legacy = a_node["scene_annotations"]; legacy.IsSequence()) {
+        } else if (const auto legacy = a_node["scene_annotations"]; legacy.IsDefined() && legacy.IsSequence()) {
             tags.ClearAnnotations();
             for (const auto& tag : legacy)
                 tags.AddAnnotation(tag.as<std::string>());
         }
-        if (const auto annotations = a_node["position_annotations"]; annotations.IsSequence()) {
+        if (const auto annotations = a_node["position_annotations"]; annotations.IsDefined() && annotations.IsSequence()) {
             for (size_t i = 0; i < positions.size() && i < annotations.size(); ++i) {
                 if (!annotations[i].IsSequence())
                     continue;
@@ -314,22 +321,12 @@ namespace Registry::Animation
 
     size_t Scene::GetNumStages() const
     {
-        size_t count = 0;
-        ForEachStage([&](const Stage*) {
-            ++count;
-            return false;
-        });
-        return count;
+        return stageOrder.size();
     }
 
     std::vector<const Stage*> Scene::GetAllStages() const
     {
-        std::vector<const Stage*> ret{};
-        ForEachStage([&](const Stage* stage) {
-            ret.push_back(stage);
-            return false;
-        });
-        return ret;
+        return { stageOrder.begin(), stageOrder.end() };
     }
 
     std::vector<const Stage*> Scene::GetEndingStages() const

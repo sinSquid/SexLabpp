@@ -166,7 +166,7 @@ def timer_paths():
                    ResumePlaybackUpdates=lambda revision: subscribed.__setitem__(0, revision == 1))
     env = dict(control, _sceneResetSyncPending=False, _nextSceneResetAt=0, _animationSyncPending=False,
                Utility=NS(GetCurrentRealTime=lambda: 1), asNewScene='bad', GetActiveScene=lambda: 'old',
-               _Positions=Array(), _StageHistory=Array(['a']), AddExperience=lambda *a: None, SetActiveScene=lambda s: False)
+               _Positions=Array(), _StageHistory=Array(['a']), AddExperience=lambda *a: None, CanSelectScene=lambda _: True, SetActiveScene=lambda s: False)
     env['ResetSceneAtStage'] = lambda scene, stage, revision: execute(body('sslThreadModel', 'ResetSceneAtStage'),
         dict(env, asNewScene=scene, asStage=stage, aiRevision=revision))[0]
     value, _ = execute(body('sslThreadModel', 'ResetScene'), env)

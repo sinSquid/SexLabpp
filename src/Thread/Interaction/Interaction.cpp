@@ -139,7 +139,13 @@ namespace Thread::Interaction
         if (!Settings::bFallbackToTagsForDetection)
             return false;
         const auto* scene = instance->GetActiveScene();
-        return scene && scene->GetTags().HasTag("PosTagged");
+        if (!scene)
+            return false;
+        bool tagged = false;
+        Registry::Library::GetSingleton()->ReadScene(scene, [&](const auto* current) {
+            tagged = current->GetTags().HasTag("PosTagged");
+        });
+        return tagged;
     }
 
     static std::vector<bool> GetInteractionPosTags(Thread::Instance* instance, RE::Actor* a_actor, RE::Actor* a_partner = nullptr)
@@ -157,10 +163,12 @@ namespace Thread::Interaction
             return actorFlags;
 
         const auto& byName = InterTypeByName();
-        for (const auto& tag : stage->GetPositions()[idx].GetTags().AsVector()) {
-            if (const auto found = byName.find(tag); found != byName.end())
-                actorFlags[found->second] = true;
-        }
+        Registry::Library::GetSingleton()->ReadScene(instance->GetActiveScene(), [&](const auto*) {
+            for (const auto& tag : stage->GetPositions()[idx].GetTags().AsVector()) {
+                if (const auto found = byName.find(tag); found != byName.end())
+                    actorFlags[found->second] = true;
+            }
+        });
 
         if (!a_partner)
             return actorFlags;

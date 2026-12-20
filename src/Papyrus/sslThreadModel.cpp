@@ -625,7 +625,7 @@ namespace Papyrus::ThreadModel
             return a_history;
         }
         instance->AdvanceScene(stage);
-        a_history.push_back(a_nextStage);
+        a_history.push_back(stage->GetId());
         return a_history;
     }
 
@@ -642,11 +642,13 @@ namespace Papyrus::ThreadModel
             return 0;
         Registry::TagData tags{ a_tags };
         std::vector<int> weights{};
-        int n = 0;
-        for (auto&& i : adj) {
-            auto c = i->GetTags().CountTags(tags);
-            weights.resize(weights.size() + c + 1, n++);
-        }
+        Registry::Library::GetSingleton()->ReadScene(instance->GetActiveScene(), [&](const auto*) {
+            int n = 0;
+            for (const auto* next : adj) {
+                const auto count = next->GetTags().CountTags(tags);
+                weights.resize(weights.size() + count + 1, n++);
+            }
+        });
         return Random::draw(weights);
     }
 
@@ -739,6 +741,31 @@ namespace Papyrus::ThreadModel
         return instance->ConsumeFixedLengthTimerExpiration();
     }
 
+    namespace
+    {
+        struct StageCounts
+        {
+            int vaginal = 0;
+            int anal = 0;
+            int oral = 0;
+        };
+
+        StageCounts CountPlayedStages(const Registry::Animation::Scene* a_scene, const std::vector<RE::BSFixedString>& a_playedStages)
+        {
+            StageCounts counts;
+            Registry::Library::GetSingleton()->ReadScene(a_scene, [&](const auto* scene) {
+                for (const auto& id : a_playedStages) {
+                    if (const auto* stage = scene->GetStageById(id)) {
+                        counts.vaginal += stage->GetTags().HasTag(Registry::Tag::Vaginal);
+                        counts.anal += stage->GetTags().HasTag(Registry::Tag::Anal);
+                        counts.oral += stage->GetTags().HasTag(Registry::Tag::Oral);
+                    }
+                }
+            });
+            return counts;
+        }
+    }
+
     void AddExperience(QUESTARGS, std::vector<RE::Actor*> a_positions, RE::BSFixedString a_scene, std::vector<RE::BSFixedString> a_playedstages)
     {
         const auto scene = Registry::Library::GetSingleton()->GetSceneById(a_scene);
@@ -749,16 +776,7 @@ namespace Papyrus::ThreadModel
             a_vm->TraceStack("Position cound does not match scene position count", a_stackID);
             return;
         }
-        int vaginal = 0, anal = 0, oral = 0;
-        for (auto&& it : a_playedstages) {
-            auto stage = scene->GetStageById(it);
-            if (!stage)
-                continue;
-
-            vaginal += stage->GetTags().HasTag(Registry::Tag::Vaginal);
-            anal += stage->GetTags().HasTag(Registry::Tag::Anal);
-            oral += stage->GetTags().HasTag(Registry::Tag::Oral);
-        }
+        const auto [vaginal, anal, oral] = CountPlayedStages(scene, a_playedstages);
         const auto statdata = Registry::Statistics::StatisticsData::GetSingleton();
         for (auto&& p : a_positions) {
             if (!p)
@@ -787,6 +805,7 @@ namespace Papyrus::ThreadModel
             a_vm->TraceStack("Position cound does not match scene position count", a_stackID);
             return;
         }
+        const auto [vaginal, anal, oral] = CountPlayedStages(scene, a_playedstages);
         auto statsAccess = Registry::Statistics::StatisticsData::GetSingleton()->GetStatistics(a_actor);
         auto& stats = statsAccess.Get();
         stats.SetStatistic(stats.LastUpdate_GameTime, RE::Calendar::GetSingleton()->GetCurrentGameTime());
@@ -835,16 +854,6 @@ namespace Papyrus::ThreadModel
                 stats.AddStatistic(stats.TimesSubmissive, 1);
                 break;
             }
-        }
-        int vaginal = 0, anal = 0, oral = 0;
-        for (auto&& it : a_playedstages) {
-            auto stage = scene->GetStageById(it);
-            if (!stage)
-                continue;
-
-            vaginal += stage->GetTags().HasTag(Registry::Tag::Vaginal);
-            anal += stage->GetTags().HasTag(Registry::Tag::Anal);
-            oral += stage->GetTags().HasTag(Registry::Tag::Oral);
         }
         if (vaginal) {
             stats.AddStatistic(stats.TimesVaginal, 1);

@@ -42,6 +42,8 @@ code = r'''
 #include <optional>
 #include <ranges>
 #include <shared_mutex>
+#include <memory>
+#include <stack>
 #include <set>
 #include <sstream>
 #include <string>
@@ -73,7 +75,50 @@ void test() {
     assert(SelectClosestPerType({},{100},{100}).empty());
 }
 }
+namespace stage_order {
+namespace RE {using BSFixedString=string;}
+struct Stage {
+    string id;
+    vector<Stage*> edges;
+    int visits = 0;
+    const string& GetId() const {return id;}
+    auto GetOutgoingEdges() {++visits;return edges;}
+};
+struct Scene {
+    weak_ptr<Stage> start;
+    vector<Stage*> stageOrder;
+    size_t GetNumStages() const;
+    vector<const Stage*> GetAllStages() const;
+    void build() {
+        const vector<int> legacyToStage(5);
+''' + between(read('src/Registry/Animation/Scene.cpp'), '        stageOrder.reserve(', '    }\n\n    bool Scene::HasAssignment') + r'''
+    }
+''' + between(read('src/Registry/Animation/Scene.h'), '        template <typename Self>', '        _NODISCARD std::vector<const Stage*> GetEndingStages').replace('_NODISCARD ', '') + between(read('src/Registry/Animation/Scene.h'), '        template <typename Self, typename Fn>', '        bool HasAssignment(') + r'''
+};
+''' + function(read('src/Registry/Animation/Scene.cpp'), 'size_t Scene::GetNumStages(') + function(read('src/Registry/Animation/Scene.cpp'), 'std::vector<const Stage*> Scene::GetAllStages(') + r'''
+void test() {
+    auto a=make_shared<Stage>(Stage{"A"});
+    Stage b{"B"}, c{"C"}, d{"D"}, unreachable{"E"};
+    a->edges={&b,&c};
+    b.edges={&d}; c.edges={&d}; d.edges={a.get()};
+    Scene scene{a};
+    scene.build();
+    const auto& view=scene;
+    assert((view.GetAllStages()==vector<const Stage*>{a.get(),&c,&d,&b}));
+    for(int n=0;n<1000;++n) {
+        assert(view.GetNumStages()==4 && view.GetStageById("")==a.get());
+        assert(view.GetStageById("B")==&b && !view.GetStageById("E"));
+    }
+    assert(a->visits==1 && b.visits==1 && c.visits==1 && d.visits==1 && unreachable.visits==0);
+}
+}
 namespace graph_test {
+struct ActorFragment { static constexpr size_t MAX_ACTOR_COUNT=5; };
+void checkCounts(uint64_t info_count, uint64_t position_count) {
+    string id="scene";
+    const auto a_expectedPositions=info_count;
+''' + between(read('src/Registry/Animation/Legacy/Animation.cpp'), '        if (info_count ==', '        positions.reserve(info_count);') + between(read('src/Registry/Animation/Legacy/Animation.cpp'), '        if (position_count !=', '        positions.reserve(position_count);') + r'''
+}
 #ifndef _WIN32
 #define _stricmp strcasecmp
 #endif
@@ -101,6 +146,13 @@ void load(const string& records, const vector<Stage>& stages) {
     assert(graph.size()==stage_count);
 }
 void test() {
+    checkCounts(1,1);
+    checkCounts(5,5);
+    for (auto [scene,stage] : {pair{0,0},pair{6,6},pair{2,1},pair{1,2}}) {
+        bool rejected=false;
+        try { checkCounts(scene,stage); } catch(const runtime_error&) { rejected=true; }
+        assert(rejected);
+    }
     load("ab;B;",{{'A'},{'B'}});
     load("A;",{{'A'}}); load("AB;BA;",{{'A'},{'B'}});
     load("ABC;BD;CD;D;",{{'A'},{'B'},{'C'},{'D'}});
@@ -391,7 +443,7 @@ void test(){
     assert((OrderVoiceSlots(nullptr,{"Zulu","old","Zulu",""},{"","Alpha","Zulu","Alpha"})==vector<string>{"Zulu","Alpha"}));
     assert(OrderVoiceSlots(nullptr,{"Zulu"},{""}).empty());
 }}
-int main(){hud_sample::test();nearest_furniture::test();annotations::test();voices::test();graph_test::test();ranking::test();offsets::test();queries::test();}
+int main(){stage_order::test();hud_sample::test();nearest_furniture::test();annotations::test();voices::test();graph_test::test();ranking::test();offsets::test();queries::test();}
 '''
 
 thread = read('src/Thread/Thread.cpp')

@@ -72,7 +72,11 @@ namespace Registry::Animation
         template <typename Self, typename Fn>
         void ForEachStage(this Self&& self, Fn&& a_visitor)
         {
-            self.ForEachStage(self.start.lock().get(), std::forward<Fn>(a_visitor));
+            using Ptr = std::conditional_t<std::is_const_v<std::remove_reference_t<Self>>, const Stage*, Stage*>;
+            for (Ptr stage : self.stageOrder) {
+                if (a_visitor(stage))
+                    return;
+            }
         }
 
         template <typename Self, typename StagePtr, typename Fn>
@@ -119,9 +123,12 @@ namespace Registry::Animation
         std::string name{ "???" };
 
         std::weak_ptr<Stage> start{};
+        // AnimPack owns the stages. Edges are fixed before the scene is published.
+        std::vector<Stage*> stageOrder;
         std::vector<PositionMetaData> positions{};
 
         TagData tags{};
+        bool hasDefaultPositionAnnotations{ false };
         bool isEnabled{ true };
         bool isPrivate{ false };
 

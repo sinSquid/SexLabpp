@@ -5,10 +5,46 @@ from full_review_papyrus_1111 import Array, NS, call, engine
 
 
 class StageTimer(unittest.TestCase):
+    def test_rewind_keeps_all_prior_stages(self):
+        for target in (2, 3):
+            history = Array(["first", "second", "third", "fourth"])
+            result = []
+            env = dict(ToStage=target, Stage=4, _StageHistory=history, _Positions=Array(),
+                       Utility=NS(ResizeStringArray=lambda values, size: Array(values[:size])),
+                       GetActiveStage=lambda: history[history.Length - 1],
+                       StartStage=lambda prior, stage: result.extend([*prior, stage]))
+            call("sslThreadModel", "GoToStage", env)
+            self.assertEqual(result, history[:target])
+
+    def test_rewind_to_repeated_stage_keeps_target_in_history(self):
+        observed = []
+        env = dict(ToStage=2, Stage=4, _StageHistory=Array(["A","B","C","B"]), _Positions=Array(),
+                   GetActiveStage=lambda: "B", Utility=NS(ResizeStringArray=lambda values, size: Array(values[:size])),
+                   StartStage=lambda history, stage: observed.append((history, stage)))
+        call("sslThreadModel", "GoToStage", env)
+        self.assertEqual(observed, [(["A", "B"], "B")])
+
+    def test_self_loop_rearms_timer_only_for_current_playback(self):
+        for cancelled, stage_id in ((False, "loop"), (False, ""), (True, "loop")):
+            effects = []
+            env = dict(PlaybackRevision=1, asNextStageId=stage_id, asHistory=Array(["loop"]),
+                       GetActiveScene=lambda: "scene", SexLabRegistry=NS(GetStartAnimation=lambda _: "loop"),
+                       GetActiveStage=lambda: "loop", _animationSyncPending=False,
+                       Config=NS(HOOKID_STAGESTART=1), SendThreadEvent=lambda _: None,
+                       RunHook=lambda _: None, ReStartTimer=lambda: effects.append("timer"))
+            def advance(history, stage):
+                if cancelled:
+                    env["PlaybackRevision"] += 1
+                return history
+            env.update(IsCurrentPlayback=lambda revision: revision == env["PlaybackRevision"],
+                       AdvanceScene=advance)
+            call("sslThreadModel", "StartStage", env)
+            self.assertEqual(effects, [] if cancelled else ["timer"])
+
     def test_stale_scene_selection_and_hook_cannot_touch_replacement(self):
         for accepted in (False, True):
             env = dict(asNewScene="new", asStage="target", aiRevision=1, PlaybackRevision=1,
-                       SexLabRegistry=NS(StageExists=lambda *_: True),
+                       SexLabRegistry=NS(StageExists=lambda *_: True), CanSelectScene=lambda _: True,
                        _animationSyncPending=False, _sceneResetSyncPending=False,
                        _Positions=Array(), _StageHistory=Array(), GetActiveScene=lambda: "before",
                        UnregisterForUpdate=lambda: None, AddExperience=lambda *_: None,
@@ -98,15 +134,15 @@ class StageTimer(unittest.TestCase):
             env = dict(asNewScene="new", asStage="branch-B", aiRevision=3, PlaybackRevision=3,
                        IsCurrentPlayback=lambda rev: rev == env["PlaybackRevision"], _animationSyncPending=False,
                        _Positions=Array([1]), _StageHistory=Array(["previous"]),
-                       AddExperience=experience, GetActiveScene=lambda: current[0], SetActiveScene=change,
+                       AddExperience=experience, GetActiveScene=lambda: current[0], CanSelectScene=lambda _: True, SetActiveScene=change,
                        UnregisterForUpdate=lambda: None, SortAliasesToPositions=lambda: None,
                        ActorAlias=Array([NS(TryLockAndUnpause=lambda: None,
-                                            ResetPosition=lambda *args: observed.append(args))]),
+                                            ResetPositionForSceneChange=lambda *args: observed.append(args))]),
                        SexLabRegistry=NS(StageExists=lambda *_: True, GetStripDataA=lambda scene, stage: Array([stage]), GetPositionSexA=lambda _: Array([1])),
                        Utility=NS(CreateStringArray=lambda *_: Array()), StartStage=lambda history, stage: observed.append(stage))
             ok, _ = call("sslThreadModel", "ResetSceneAtStage", env)
             self.assertEqual(ok, not stale)
-            self.assertEqual(observed, [] if stale else [("branch-B", 1), "branch-B"])
+            self.assertEqual(observed, [] if stale else [("branch-B", 1, 3), "branch-B"])
 
     def test_invalid_exact_stage_preserves_pending_state_and_existing_timer(self):
         env = dict(asNewScene="known", asStage="missing", aiRevision=3, _animationSyncPending=False,

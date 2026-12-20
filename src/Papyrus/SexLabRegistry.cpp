@@ -515,21 +515,27 @@ namespace Papyrus::SexLabRegistry
     bool IsStageTag(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, RE::BSFixedString a_tag)
     {
         STAGE(false);
-        return stage->GetTags().HasTag(a_tag);
+        bool result = false;
+        lib->ReadScene(scene, [&](const auto*) { result = stage->GetTags().HasTag(a_tag); });
+        return result;
     }
 
     bool IsStageTagA(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, std::vector<std::string_view> a_tags)
     {
         STAGE(false);
         const auto details = Registry::TagDetails{ a_tags };
-        return details.MatchTags(stage->GetTags());
+        bool result = false;
+        lib->ReadScene(scene, [&](const auto*) { result = details.MatchTags(stage->GetTags()); });
+        return result;
     }
 
     bool IsPositionTag(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n, RE::BSFixedString a_tag)
     {
         STAGE(false);
         POSITION(false);
-        return position.GetTags().HasTag(a_tag);
+        bool result = false;
+        lib->ReadScene(scene, [&](const auto*) { result = position.GetTags().HasTag(a_tag); });
+        return result;
     }
 
     bool IsPositionTagA(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n, std::vector<std::string_view> a_tags)
@@ -537,13 +543,17 @@ namespace Papyrus::SexLabRegistry
         STAGE(false);
         POSITION(false);
         const auto details = Registry::TagDetails{ a_tags };
-        return details.MatchTags(position.GetTags());
+        bool result = false;
+        lib->ReadScene(scene, [&](const auto*) { result = details.MatchTags(position.GetTags()); });
+        return result;
     }
 
     std::vector<RE::BSFixedString> GetSceneTags(STATICARGS, RE::BSFixedString a_id)
     {
         SCENE({});
-        return scene->GetTags().AsVector();
+        std::vector<RE::BSFixedString> result;
+        lib->ReadScene(scene, [&](const auto*) { result = scene->GetTags().AsVector(); });
+        return result;
     }
 
     std::vector<RE::BSFixedString> GetCommonTags(STATICARGS, std::vector<RE::BSFixedString> a_ids)
@@ -570,15 +580,12 @@ namespace Papyrus::SexLabRegistry
 
     bool HasSceneTag(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_tag)
     {
-        SCENE(false);
-        return scene->GetTags().HasTag(a_tag);
+        return IsSceneTag(a_vm, a_stackID, nullptr, a_id, a_tag);
     }
 
     bool HasSceneTagA(STATICARGS, RE::BSFixedString a_id, std::vector<std::string_view> a_tags)
     {
-        SCENE(false);
-        const auto details = Registry::TagDetails(a_tags);
-        return scene->IsCompatibleTags(details);
+        return IsSceneTagA(a_vm, a_stackID, nullptr, a_id, std::move(a_tags));
     }
 
     bool AddSceneTag(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_tag)
@@ -598,20 +605,19 @@ namespace Papyrus::SexLabRegistry
     std::vector<RE::BSFixedString> GetStageTags(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage)
     {
         STAGE({});
-        return stage->GetTags().AsVector();
+        std::vector<RE::BSFixedString> result;
+        lib->ReadScene(scene, [&](const auto*) { result = stage->GetTags().AsVector(); });
+        return result;
     }
 
     bool HasStageTag(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, RE::BSFixedString a_tag)
     {
-        STAGE(false);
-        return stage->GetTags().HasTag(a_tag);
+        return IsStageTag(a_vm, a_stackID, nullptr, a_id, a_stage, a_tag);
     }
 
     bool HasStageTagA(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, std::vector<std::string_view> a_tags)
     {
-        STAGE(false);
-        const auto details = Registry::TagDetails{ a_tags };
-        return details.MatchTags(stage->GetTags());
+        return IsStageTagA(a_vm, a_stackID, nullptr, a_id, a_stage, std::move(a_tags));
     }
 
     bool AddStageTag(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, RE::BSFixedString a_tag)
@@ -642,22 +648,19 @@ namespace Papyrus::SexLabRegistry
     {
         STAGE({});
         POSITION({});
-        return position.GetTags().AsVector();
+        std::vector<RE::BSFixedString> result;
+        lib->ReadScene(scene, [&](const auto*) { result = position.GetTags().AsVector(); });
+        return result;
     }
 
     bool HasPositionTag(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n, RE::BSFixedString a_tag)
     {
-        STAGE(false);
-        POSITION(false);
-        return position.GetTags().HasTag(a_tag);
+        return IsPositionTag(a_vm, a_stackID, nullptr, a_id, a_stage, n, a_tag);
     }
 
     bool HasPositionTagA(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n, std::vector<std::string_view> a_tags)
     {
-        STAGE(false);
-        POSITION(false);
-        const auto details = Registry::TagDetails{ a_tags };
-        return details.MatchTags(position.GetTags());
+        return IsPositionTagA(a_vm, a_stackID, nullptr, a_id, a_stage, n, std::move(a_tags));
     }
 
     bool AddPositionTag(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n, RE::BSFixedString a_tag)

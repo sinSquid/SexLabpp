@@ -31,6 +31,8 @@ namespace Registry::Animation::Legacy
         // --- Position Infos
         uint64_t info_count;
         Decode::Read(a_stream, info_count);
+        if (info_count == 0 || info_count > ActorFragment::MAX_ACTOR_COUNT)
+            throw std::runtime_error(std::format("Invalid position count {} in scene {}", info_count, id));
         positions.reserve(info_count);
         for (size_t i = 0; i < info_count; i++) {
             positions.emplace_back(a_stream, a_version);
@@ -90,7 +92,7 @@ namespace Registry::Animation::Legacy
         std::map<std::string, const Stage*, decltype(compareIds)> stagesById{ compareIds };
         for (size_t i = 0; i < stage_count; i++) {
             const auto& stage = stages.emplace_back(
-                std::make_unique<Stage>(a_stream, a_version));
+                std::make_unique<Stage>(a_stream, a_version, positions.size()));
 
             if (stage->id.front() == '\0' || !stagesById.try_emplace(stage->id, stage.get()).second) {
                 throw std::runtime_error(std::format("Empty or duplicate stage ID {} in scene {}", stage->id, id));
@@ -180,13 +182,15 @@ namespace Registry::Animation::Legacy
         }
     }
 
-    Stage::Stage(std::ifstream& a_stream, uint8_t a_version)
+    Stage::Stage(std::ifstream& a_stream, uint8_t a_version, size_t a_expectedPositions)
     {
         id.resize(Decode::ID_SIZE);
         a_stream.read(id.data(), Decode::ID_SIZE);
 
         uint64_t position_count;
         Decode::Read(a_stream, position_count);
+        if (position_count != a_expectedPositions)
+            throw std::runtime_error(std::format("Stage {} has {} positions, expected {}", id, position_count, a_expectedPositions));
         positions.reserve(position_count);
         for (size_t i = 0; i < position_count; i++) {
             positions.emplace_back(a_stream, a_version);

@@ -102,6 +102,12 @@ namespace Registry
         return where != sceneMap.end() ? where->second : nullptr;
     }
 
+    void Library::FilterSceneTags(std::vector<const Animation::Scene*>& a_scenes, const TagDetails& a_query) const
+    {
+        const std::shared_lock lock{ _mScenes };
+        std::erase_if(a_scenes, [&](const auto* scene) { return !scene->IsCompatibleTags(a_query); });
+    }
+
     void Library::FilterSceneIds(std::vector<RE::BSFixedString>& a_ids) const
     {
         if (a_ids.empty())

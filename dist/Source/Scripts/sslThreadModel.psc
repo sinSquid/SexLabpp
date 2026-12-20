@@ -247,11 +247,13 @@ Actor[] Function CanBeImpregnated(Actor akActor,  bool abAllowFutaImpregnation, 
 		return ret
 	EndIf
 	ret = new Actor[5]
-	String[] orgasmStages = SexLabRegistry.GetClimaxStages(GetActiveScene())
+	String activeScene = GetActiveScene()
+	String[] orgasmStages = SexLabRegistry.GetClimaxStages(activeScene)
+	String[] stageTags = StringUtil.Split("~Grinding,~Vaginal,Penetration", ",")
 	int i = 0
 	While (i < orgasmStages.Length)
-		If (_StageHistory.Find(orgasmStages[i]) > -1 && SexLabRegistry.HasStageTag(GetActiveScene(), orgasmStages[i], "~Grinding, ~Vaginal, Penetration"))
-			int[] orgP = SexLabRegistry.GetClimaxingActors(GetActiveScene(), orgasmStages[i])
+		If (_StageHistory.Find(orgasmStages[i]) > -1 && SexLabRegistry.HasStageTagA(activeScene, orgasmStages[i], stageTags))
+			int[] orgP = SexLabRegistry.GetClimaxingActors(activeScene, orgasmStages[i])
 			int n = 0
 			While (n < orgP.Length)
 				int orgIdx = orgP[n]
@@ -1410,7 +1412,11 @@ State Animating
 
 	Function StartStage(String[] asHistory, String asNextStageId)
 		int revision = PlaybackRevision
-		If (GetActiveStage() != asNextStageId || !asHistory.Length)
+		If (asHistory.Length && asNextStageId == "")
+			asNextStageId = SexLabRegistry.GetStartAnimation(GetActiveScene())
+		EndIf
+		bool realignOnly = asHistory.Length > 0 && GetActiveStage() == asNextStageId
+		If (!realignOnly)
 			_animationSyncPending = true
 		EndIf
 		Log("Starting stage " + asNextStageId + " with history: " + asHistory, "StartStage()")
@@ -1420,6 +1426,10 @@ State Animating
 			string[] history = AdvanceScene(asHistory, asNextStageId)
 			If (IsCurrentPlayback(revision))
 				_StageHistory = history
+				; A self-loop only realigns the actors and receives no synchronization callback.
+				If (realignOnly && !_animationSyncPending)
+					ReStartTimer()
+				EndIf
 			EndIf
 		EndIf
 	EndFunction
@@ -1445,7 +1455,13 @@ State Animating
 				ActorAlias[i].TryLockAndUnpause()
 				i += 1
 			EndWhile
-			StartStage(Utility.ResizeStringArray(_StageHistory, ToStage - 2), _StageHistory[ToStage - 1])
+			String targetStage = _StageHistory[ToStage - 1]
+			int keepCount = ToStage - 1
+			If (targetStage == GetActiveStage())
+				; Realignment leaves the supplied history intact.
+				keepCount = ToStage
+			EndIf
+			StartStage(Utility.ResizeStringArray(_StageHistory, keepCount), targetStage)
 		EndIf
 	EndFunction
 	Function BranchTo(int aiNextBranch)
@@ -1761,8 +1777,13 @@ State Animating
 		If (completedSceneReset)
 			_nextSceneResetAt = Utility.GetCurrentRealTime() + SCENE_RESET_SETTLE_TIME
 		ElseIf (queuedScene && queuedScene != GetActiveScene())
-			ResetScene(queuedScene)
-			return
+			If (!IsCurrentPlayback(synchronizedRevision))
+				return
+			EndIf
+			bool accepted = ResetScene(queuedScene)
+			If (!IsCurrentPlayback(synchronizedRevision) || _animationSyncPending || (accepted && GetActiveScene() == queuedScene))
+				return
+			EndIf
 		EndIf
 		OnStageChangedUpdateHUD()
 		ConfigureStageTimer(false)
@@ -2068,7 +2089,7 @@ State Ending
 		EndIf
 		String[] validScenes
 		If (RequestedSceneIDs.Length)
-			validScenes = SexLabRegistry.ValidateScenesA(RequestedSceneIDs, akNewPositions, "", akSubmissives)
+			validScenes = SexLabRegistry.ValidateScenesA(SexLabRegistry.SceneExistA(RequestedSceneIDs), akNewPositions, "", akSubmissives)
 		ElseIf (akCenter == CenterRef)
 			validScenes = SexLabRegistry.ValidateScenesA(GetPrimaryScenes(), akNewPositions, SceneQueryTags, akSubmissives)
 		EndIf

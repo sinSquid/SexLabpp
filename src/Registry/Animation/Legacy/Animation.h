@@ -49,7 +49,7 @@ namespace Registry::Animation::Legacy
 
     struct Stage
     {
-        Stage(std::ifstream& a_stream, uint8_t a_version);
+        Stage(std::ifstream& a_stream, uint8_t a_version, size_t a_expectedPositions);
         ~Stage() = default;
 
         std::string id;

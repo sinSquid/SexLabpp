@@ -101,22 +101,17 @@ namespace Thread
         logger::info("Initializing scenes: [{},{},{}].", a_scenes[SceneType::Primary].size(), a_scenes[SceneType::LeadIn].size(), a_scenes[SceneType::Custom].size());
         const auto fragments = positions | std::views::transform([](const auto& position) { return position.data; }) | std::ranges::to<std::vector>();
         for (size_t i = 0; i < SceneType::Total; i++) {
-            std::vector<const Registry::Animation::Scene*> compatible;
-            compatible.reserve(a_scenes[i].size());
-            for (const auto* it : a_scenes[i]) {
-                if (!MatchesSceneRequest(it))
-                    continue;
-                if (it->RequiresFurniture() && a_furniturepref == FurniturePreference::Disallow) {
-                    logger::warn("Scene {}, {} requires furniture, but furniture is disallowed.", it->GetId(), it->GetName());
-                    continue;
-                }
-                if (!it->HasAssignment(fragments)) {
-                    logger::warn("Scene {}, {} has no assignments.", it->GetId(), it->GetName());
-                    continue;
-                }
-                compatible.push_back(it);
-            }
-            scenes[i] = std::move(compatible);
+            auto& candidates = scenes[i];
+            candidates = a_scenes[i];
+            if (sceneQuery && !candidates.empty())
+                Registry::Library::GetSingleton()->FilterSceneTags(candidates, *sceneQuery);
+            std::erase_if(candidates, [&](const auto* scene) {
+                if (!requestedSceneIDs.empty() && !requestedSceneIDs.contains(scene->GetId()))
+                    return true;
+                if (scene->RequiresFurniture() && a_furniturepref == FurniturePreference::Disallow)
+                    return true;
+                return !scene->HasAssignment(fragments);
+            });
             if (i == SceneType::Primary && scenes[i].empty() && requestedSceneIDs.empty()) {
                 logger::warn("No primary scenes found for thread.");
                 const auto lib = Registry::Library::GetSingleton();
@@ -212,25 +207,10 @@ namespace Thread
         const std::lock_guard setupLock{ _mSetup };
         if (!IsCurrentSetup(linkedQst, setupTicket, setupRevision))
             throw std::runtime_error("Thread setup was cancelled");
-        if (selected) {
-            return prioScenes;
-        } else if (furnitureMap.empty()) {
-            logger::info("No furniture found in range. Using actor {:X} as center.", centerAct->GetFormID());
-            center.SetReference(centerAct, {});
-        } else if (selectionMethod == CenterSelection::SelectionMenu) {
+        if (!selected) {
             pendingFurnitureMap = std::move(furnitureMap);
             pendingCenterAct = centerAct;
             pendingQst = linkedQst;
-        } else {
-            const auto& candidate = furnitureMap.front();
-            const auto type = candidate.offset;
-            auto* ref = candidate.ref;
-            center.SetReference(ref, type, candidate.worldCoordinates);
-            if (type.type.Is(Registry::FurnitureType::None)) {
-                logger::info("Using actor {:X} as center.", centerAct->GetFormID());
-            } else {
-                logger::info("Using furniture {:X} with offset {} as center.", ref->GetFormID(), type.type.ToString());
-            }
         }
         return prioScenes;
     }

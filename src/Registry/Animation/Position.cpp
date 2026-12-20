@@ -58,7 +58,8 @@ namespace Registry::Animation
     }
 
     PositionMetaData::PositionMetaData(const Legacy::PositionInfo& a_legacyPositionInfo) :
-      data(a_legacyPositionInfo.data)
+      data(a_legacyPositionInfo.data),
+      annotations(a_legacyPositionInfo.annotations)
     {}
 
     void Position::Save(YAML::Node& a_node) const

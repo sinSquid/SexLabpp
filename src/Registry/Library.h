@@ -78,6 +78,7 @@ namespace Registry
 
         _NODISCARD const Animation::AnimPack* GetPackageFromScene(const Animation::Scene* a_scene) const;
         _NODISCARD const Animation::Scene* GetSceneById(const RE::BSFixedString& a_id) const;
+        void FilterSceneTags(std::vector<const Animation::Scene*>& a_scenes, const TagDetails& a_query) const;
         void FilterSceneIds(std::vector<RE::BSFixedString>& a_ids) const;
         _NODISCARD std::vector<const Animation::Scene*> ResolveSceneIds(const std::vector<RE::BSFixedString>& a_ids, std::vector<RE::BSFixedString>& a_missing) const;
         _NODISCARD const Animation::Scene* GetSceneByName(const RE::BSFixedString& a_id) const;

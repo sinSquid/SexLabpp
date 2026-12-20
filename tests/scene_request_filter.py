@@ -82,6 +82,30 @@ class SceneRequests(unittest.TestCase):
             self.assertEqual(observed, [ids] if ids else [])
             self.assertEqual(thread.RequestedSceneIDs, ids or None)
 
+    def test_queued_change_rejected_or_superseded_during_sync(self):
+        for outcome in ("rejected", "ignored", "started", "completed", "recycled"):
+            with self.subTest(outcome=outcome):
+                effects = []
+                env = dict(PlaybackRevision=3, _animationSyncPending=True, _queuedSceneReset="queued",
+                           _sceneResetSyncPending=False, _animationStarted=False, HasPlayer=False, LeadIn=False,
+                           GetActiveScene=lambda: "old", SetupRevision=1, TraceStartupPhase=lambda *_: None,
+                           OnStageChangedUpdateHUD=lambda: effects.append("hud"),
+                           ConfigureStageTimer=lambda _: effects.append("timer"), SendThreadEvent=effects.append,
+                           ConsumeFixedLengthTimerExpiration=lambda: False)
+                def reset(scene):
+                    self.assertEqual(scene, "queued")
+                    env["_animationSyncPending"] = outcome == "started"
+                    if outcome == "completed":
+                        env["GetActiveScene"] = lambda: "queued"
+                    if outcome == "recycled":
+                        env["PlaybackRevision"] += 1
+                    return outcome != "rejected"
+                env.update(ResetScene=reset, IsCurrentPlayback=lambda r: r == env["PlaybackRevision"])
+                call("sslThreadModel", "OnAnimationSynchronized", env)
+                expected = ["hud", "timer", "AnimationStart"] if outcome in ("rejected", "ignored") else []
+                self.assertEqual(effects, expected)
+                self.assertEqual(env["_queuedSceneReset"], "")
+
     def test_release_clears_both_constraints(self):
         model = source("sslThreadModel")
         reset = model.split("\nFunction Initialize()\n", 1)[1].split("\nEndFunction", 1)[0]
@@ -98,6 +122,7 @@ class SceneRequests(unittest.TestCase):
 #include <string>
 #include <string_view>
 #include <set>
+#include <shared_mutex>
 #include <optional>
 #include <vector>
 using namespace std;
@@ -143,6 +168,8 @@ using Scenes = vector<const Animation::Scene*>;
 struct Library {
     Scenes all;
     int lookups = 0;
+    mutable shared_mutex _mScenes;
+    void FilterSceneTags(Scenes&, const TagDetails&) const;
     static Library* GetSingleton() {static Library lib;return &lib;}
     void ReadScene(const Animation::Scene* s, auto f) const { f(s); }
     Scenes LookupScenesMatching(const auto&, const TagDetails& q, const auto&, const auto&) {
@@ -153,6 +180,7 @@ struct Library {
     }
     Scenes LookupScenes(const auto&, const auto&, const auto&) {++lookups;return all;}
 };
+''' + function('src/Registry/Library.cpp', 'void Library::FilterSceneTags(') + r'''
 }
 namespace Util {auto StringSplit(const string&, const char*) {return vector<string_view>{};}}
 struct Instance {
