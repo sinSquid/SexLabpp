@@ -316,9 +316,9 @@ class StartupRegressions(unittest.TestCase):
                     self.assertFalse(env['_animationStarted'])
 
     def test_native_first_match_preserves_full_matches_and_scores(self):
-        function = cpp_function(read('src/Registry/Define/Animation.cpp'),
+        function = cpp_function(read('src/Registry/Animation/Scene.cpp'),
                                 'std::vector<std::vector<RE::Actor*>> Scene::FindAssignments(')
-        has_assignment = (cpp_function(read('src/Registry/Define/Animation.cpp'), 'bool Scene::HasAssignment(')
+        has_assignment = (cpp_function(read('src/Registry/Animation/Scene.cpp'), 'bool Scene::HasAssignment(')
                           if not psc.args.baseline_ref else '')
         # Adapt the baseline's signature without changing its exhaustive body.
         function = function.replace('a_fragments) const', 'a_fragments, bool a_firstOnly) const')
@@ -339,7 +339,7 @@ struct Data {
     std::vector<int32_t> scores;
     int32_t GetCompatibilityScore(const ActorFragment& f) const { return scores[f.actor->id]; }
 };
-struct Position { Data data; };
+struct Position { Data data; const Data& get() const { return data; } };
 struct Scene {
     std::vector<Position> positions;
     bool HasAssignment(const std::vector<ActorFragment>&) const;

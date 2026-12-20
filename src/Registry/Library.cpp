@@ -5,7 +5,7 @@
 
 namespace Registry
 {
-    std::vector<const Scene*> Library::LookupScenes(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string_view>& a_tags, const std::vector<RE::Actor*>& a_submissives) const
+    std::vector<const Animation::Scene*> Library::LookupScenes(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string_view>& a_tags, const std::vector<RE::Actor*>& a_submissives) const
     {
         const bool traceQuery = Settings::bDebugMode.load(std::memory_order_relaxed) || spdlog::should_log(spdlog::level::debug);
         const auto start = traceQuery ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -27,7 +27,7 @@ namespace Registry
         const auto describeTags = [&] { return Util::StringJoin(a_tags, ", "); };
         size_t bucketSize;
         size_t enabled = 0;
-        std::vector<const Scene*> ret;
+        std::vector<const Animation::Scene*> ret;
         {
             std::shared_lock lock{ _mScenes };
             const auto where = scenes.find(hash);
@@ -57,14 +57,14 @@ namespace Registry
         return ret;
     }
 
-    std::vector<const Scene*> Library::GetByTags(int32_t a_positions, const std::vector<std::string_view>& a_tags) const
+    std::vector<const Animation::Scene*> Library::GetByTags(int32_t a_positions, const std::vector<std::string_view>& a_tags) const
     {
         if (a_positions < 1 || static_cast<size_t>(a_positions) > ActorFragment::MAX_ACTOR_COUNT)
             return {};
         TagDetails tags{ a_tags };
-        std::vector<const Scene*> ret;
+        std::vector<const Animation::Scene*> ret;
         const std::shared_lock lock{ _mScenes };
-        const auto append = [&](const Scene* scene) {
+        const auto append = [&](const Animation::Scene* scene) {
             if (scene->IsEnabled() && !scene->IsPrivate() && scene->IsCompatibleTags(tags))
                 ret.push_back(scene);
         };
@@ -76,21 +76,21 @@ namespace Registry
         } else {
             // Queries during package publication see the same current winners.
             for (const auto& [id, scene] : sceneMap) {
-                if (scene->positions.size() == static_cast<size_t>(a_positions))
+                if (scene->GetNumPositions() == static_cast<size_t>(a_positions))
                     append(scene);
             }
         }
         return ret;
     }
 
-    const AnimPackage* Library::GetPackageFromScene(const Scene* a_scene) const
+    const Animation::AnimPack* Library::GetPackageFromScene(const Animation::Scene* a_scene) const
     {
         std::shared_lock lock{ _mScenes };
         const auto where = scenePackages.find(a_scene);
         return where == scenePackages.end() ? nullptr : where->second;
     }
 
-    const Scene* Library::GetSceneById(const RE::BSFixedString& a_id) const
+    const Animation::Scene* Library::GetSceneById(const RE::BSFixedString& a_id) const
     {
         std::shared_lock lock{ _mScenes };
         const auto where = sceneMap.find(a_id);
@@ -105,11 +105,11 @@ namespace Registry
         std::erase_if(a_ids, [&](const auto& id) { return !sceneMap.contains(id); });
     }
 
-    std::vector<const Scene*> Library::ResolveSceneIds(const std::vector<RE::BSFixedString>& a_ids, std::vector<RE::BSFixedString>& a_missing) const
+    std::vector<const Animation::Scene*> Library::ResolveSceneIds(const std::vector<RE::BSFixedString>& a_ids, std::vector<RE::BSFixedString>& a_missing) const
     {
         if (a_ids.empty())
             return {};
-        std::vector<const Scene*> resolved;
+        std::vector<const Animation::Scene*> resolved;
         resolved.reserve(a_ids.size());
         const std::shared_lock lock{ _mScenes };
         for (const auto& id : a_ids) {
@@ -122,7 +122,7 @@ namespace Registry
         return resolved;
     }
 
-    const Scene* Library::GetSceneByName(const RE::BSFixedString& a_name) const
+    const Animation::Scene* Library::GetSceneByName(const RE::BSFixedString& a_name) const
     {
         std::shared_lock lock{ _mScenes };
         if (scenesByName) {
@@ -130,13 +130,26 @@ namespace Registry
             return where == scenesByName->end() ? nullptr : where->second;
         }
         for (auto&& package : packages) {
-            for (auto&& scene : package->scenes) {
-                if (a_name == RE::BSFixedString(scene->name))
+            for (auto&& scene : package->GetScenes()) {
+                if (a_name == scene->GetName().c_str())
                     return scene.get();
             }
         }
         return nullptr;
     }
+
+    const Animation::Stage* Library::GetStageById(const RE::BSFixedString& a_id) const
+    {
+        std::shared_lock lock{ _mScenes };
+        for (auto&& package : packages) {
+            for (auto&& stage : package->GetStages()) {
+                if (a_id == stage->GetId())
+                    return stage;
+            }
+        }
+        return nullptr;
+    }
+
 
     size_t Library::GetSceneCount() const
     {
@@ -144,7 +157,7 @@ namespace Registry
         return sceneMap.size();
     }
 
-    bool Library::EditScene(const RE::BSFixedString& a_id, const std::function<void(Scene*)>& a_func)
+    bool Library::EditScene(const RE::BSFixedString& a_id, const std::function<void(Animation::Scene*)>& a_func)
     {
         auto scene = GetSceneById(a_id);
         if (!scene) {
@@ -155,7 +168,7 @@ namespace Registry
         return true;
     }
 
-    bool Library::ReadScene(const RE::BSFixedString& a_id, const std::function<void(const Scene*)>& a_func) const
+    bool Library::ReadScene(const RE::BSFixedString& a_id, const std::function<void(const Animation::Scene*)>& a_func) const
     {
         const std::shared_lock lock{ _mScenes };
         const auto where = sceneMap.find(a_id);
@@ -165,13 +178,13 @@ namespace Registry
         return true;
     }
 
-    void Library::ReadScene(const Scene* a_scene, const std::function<void(const Scene*)>& a_func) const
+    void Library::ReadScene(const Animation::Scene* a_scene, const std::function<void(const Animation::Scene*)>& a_func) const
     {
         const std::shared_lock lock{ _mScenes };
         a_func(a_scene);
     }
 
-    std::optional<bool> Library::EditSceneIfChanged(const RE::BSFixedString& a_id, const std::function<bool(Scene*)>& a_func)
+    std::optional<bool> Library::EditSceneIfChanged(const RE::BSFixedString& a_id, const std::function<bool(Animation::Scene*)>& a_func)
     {
         const std::unique_lock lock{ _mScenes };
         const auto scene = sceneMap.find(a_id);
@@ -183,35 +196,35 @@ namespace Registry
         return EditSceneIfChangedLocked(scene->second, a_func);
     }
 
-    bool Library::EditSceneIfChanged(const Registry::Scene* a_scene, const std::function<bool(Scene*)>& a_func)
+    bool Library::EditSceneIfChanged(const Registry::Animation::Scene* a_scene, const std::function<bool(Animation::Scene*)>& a_func)
     {
         const std::unique_lock lock{ _mScenes };
         return EditSceneIfChangedLocked(a_scene, a_func);
     }
 
-    bool Library::EditSceneIfChangedLocked(const Scene* a_scene, const std::function<bool(Scene*)>& a_func)
+    bool Library::EditSceneIfChangedLocked(const Animation::Scene* a_scene, const std::function<bool(Animation::Scene*)>& a_func)
     {
         const auto owner = scenePackages.find(a_scene);
         const auto package = owner == scenePackages.end() ? nullptr : owner->second;
         // A throwing callback might have modified the scene before it failed.
         if (package)
             ++package->editGeneration;
-        const bool changed = a_func(const_cast<Scene*>(a_scene));
+        const bool changed = a_func(const_cast<Animation::Scene*>(a_scene));
         if (package && !changed)
             --package->editGeneration;
         return changed;
     }
 
-    void Library::EditScene(const Registry::Scene* a_scene, const std::function<void(Scene*)>& a_func)
+    void Library::EditScene(const Registry::Animation::Scene* a_scene, const std::function<void(Animation::Scene*)>& a_func)
     {
         std::unique_lock lock{ _mScenes };
         if (const auto owner = scenePackages.find(a_scene); owner != scenePackages.end())
             ++owner->second->editGeneration;
-        const auto scene = const_cast<Scene*>(a_scene);
+        const auto scene = const_cast<Animation::Scene*>(a_scene);
         a_func(scene);
     }
 
-    bool Library::ForEachPackage(std::function<bool(const AnimPackage*)> a_visitor) const
+    bool Library::ForEachPackage(std::function<bool(const Animation::AnimPack*)> a_visitor) const
     {
         std::shared_lock lock{ _mScenes };
         for (auto&& package : packages) {
@@ -221,7 +234,7 @@ namespace Registry
         return false;
     }
 
-    bool Library::ForEachScene(std::function<bool(const Scene*)> a_visitor) const
+    bool Library::ForEachScene(std::function<bool(const Animation::Scene*)> a_visitor) const
     {
         std::shared_lock lock{ _mScenes };
         for (auto&& [key, scene] : sceneMap) {

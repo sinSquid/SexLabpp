@@ -1,15 +1,26 @@
 #include "Thread.h"
+#include "VRAnimObjects.h"
 
 #include "GameForms.h"
 #include "Registry/Util/Scale.h"
 #include "Thread/Collision/CollisionHandler.h"
 #include "Thread/Hooks.h"
 #include "Util/Script.h"
+#include "Util/World.h"
 
 #include <bit>
+#include <tuple>
 
 namespace Thread
 {
+    namespace
+    {
+        uint32_t SceneGraphIndex(const RE::Actor* a_actor, uint32_t a_activeGraph)
+        {
+            return REL::Module::IsVR() && a_actor->IsPlayerRef() ? 0u : a_activeGraph;
+        }
+    }
+
     namespace
     {
         enum ActorStatus : int32_t
@@ -61,6 +72,9 @@ namespace Thread
                 player->DrawWeaponMagicHands(wasDrawn);
             }
         }
+        // Actors RestoreActorsAfterLoad locked again, until their thread unlocks them
+        std::mutex loadedActorLock;
+        std::vector<RE::FormID> loadedActors;
 
         bool IsPlayerDialogueActive()
         {
@@ -178,6 +192,79 @@ namespace Thread
         Hooks::SetWeaponDrawBlocked(false);
     }
 
+    // Saves made mid scene have no thread to restore their actors. Scale persists in SKEE's co-save and life state
+    // in the game's save, with the original status in Variable05. Papyrus restores the graph variables. The character
+    // controller also keeps the scene's flags, so the actor is locked again until its thread unlocks it, and
+    // ReleaseActorAfterLoad then clears them
+    void Instance::RestoreActorsAfterLoad()
+    {
+        const auto faction = const_cast<RE::TESFaction*>(GameForms::AnimatingFaction);
+        const auto restore = [&](RE::Actor* a_actor) {
+            if (!a_actor || a_actor->GetFactionRank(faction, a_actor->IsPlayerRef()) <= 0) {
+                return RE::BSContainer::ForEachResult::kContinue;
+            }
+            Registry::Scale::GetSingleton()->RemoveScale(a_actor);
+            const auto actorState = a_actor->AsActorState();
+            if (!a_actor->IsPlayerRef() && actorState->GetLifeState() == RE::ACTOR_LIFE_STATE::kRestrained) {
+                const auto values = a_actor->AsActorValueOwner();
+                const auto status = static_cast<int32_t>(values->GetActorValue(RE::ActorValue::kVariable05));
+                actorState->actorState1.lifeState = status == ActorStatus::Unconscious ? RE::ACTOR_LIFE_STATE::kUnconcious : RE::ACTOR_LIFE_STATE::kAlive;
+                values->SetActorValue(RE::ActorValue::kVariable05, 0.0f);
+            }
+            Collision::CollisionHandler::AddActor(a_actor->GetFormID());
+            {
+                std::scoped_lock lock{ loadedActorLock };
+                if (!std::ranges::contains(loadedActors, a_actor->GetFormID())) {
+                    loadedActors.push_back(a_actor->GetFormID());
+                }
+            }
+            logger::info("Restored actor {:X} from a save made mid scene.", a_actor->GetFormID());
+            return RE::BSContainer::ForEachResult::kContinue;
+        };
+        restore(RE::PlayerCharacter::GetSingleton());
+        if (const auto processLists = RE::ProcessLists::GetSingleton()) {
+            processLists->ForEachHighActor(restore);
+        }
+    }
+
+    void Instance::ReleaseActorAfterLoad(RE::Actor* a_actor)
+    {
+        {
+            std::scoped_lock lock{ loadedActorLock };
+            if (std::erase(loadedActors, a_actor->GetFormID()) == 0) {
+                return;
+            }
+        }
+        // Queued, so it runs on the main thread after an unlock the collision handler queued itself. The free spot search
+        // reads every actor's bounds from its character controller, which has none while it is out of the world
+        SKSE::GetTaskInterface()->AddTask([handle = a_actor->GetHandle()]() {
+            const auto actor = handle.get();
+            if (!actor) {
+                return;
+            }
+            // Cleared here so this does not depend on what the collision handler's unlock restores
+            if (const auto controller = actor->GetCharController()) {
+                controller->flags.reset(
+                    RE::CHARACTER_FLAGS::kNoGravityOnGround,
+                    RE::CHARACTER_FLAGS::kNoSim,
+                    RE::CHARACTER_FLAGS::kNotPushablePermanent);
+                controller->flags.set(
+                    RE::CHARACTER_FLAGS::kSupport,
+                    RE::CHARACTER_FLAGS::kCheckSupport);
+                controller->context.currentState = RE::hkpCharacterStateType::kOnGround;
+            }
+            // The thread was stopped without playing the end of the scene. The actor still sits at the scene position,
+            // inside the furniture and the other actors
+            Util::World::MoveToFreeNavmesh(actor.get());
+        });
+    }
+
+    void Instance::ClearActorsAfterLoad()
+    {
+        std::scoped_lock lock{ loadedActorLock };
+        loadedActors.clear();
+    }
+
     void Instance::CancelPendingAnimations(RE::TESQuest* a_linkedQst)
     {
         const auto stateLock = LockState();
@@ -187,6 +274,7 @@ namespace Thread
                 if (instance->linkedQst != a_linkedQst) {
                     continue;
                 }
+                instance->isEnding = true;
                 instance->CancelFixedLengthTimer();
                 instance->ReleaseAnimations();
                 if (!instance->pendingAnimations.empty()) {
@@ -200,6 +288,9 @@ namespace Thread
                 instance->playerSheatheElapsed = 0.0f;
                 instance->playerSheathePreviousState = RE::WEAPON_STATE::kSheathed;
                 instance->playerSheatheActionSubmitted = false;
+                if (instance->GetPosition(RE::PlayerCharacter::GetSingleton())) {
+                    VRAnimObjects::Clear(RE::PlayerCharacter::GetSingleton());
+                }
                 break;
             }
         }
@@ -374,10 +465,10 @@ namespace Thread
     bool Instance::StartFixedLengthTimer()
     {
         fixedLengthTimer.state = FixedLengthTimer::State::Stopped;
-        if (!activeStage || activeStage->fixedlength == 0.0f) {
+        if (!activeStage || activeStage->GetFixedDuration() == 0.0f) {
             return false;
         }
-        const auto duration = activeStage->fixedlength / 1000.0f;
+        const auto duration = activeStage->GetFixedDuration() / 1000.0f;
         fixedLengthTimer.duration = duration;
         fixedLengthTimer.remaining = duration;
         fixedLengthTimer.state = FixedLengthTimer::State::Running;
@@ -475,11 +566,12 @@ namespace Thread
 
         auto& runtime = graphManager->GetRuntimeData();
         RE::BSSpinLockGuard lock{ runtime.updateLock };
-        if (runtime.activeGraph >= graphManager->graphs.size()) {
+        const auto graphIndex = SceneGraphIndex(a_actor, runtime.activeGraph);
+        if (graphIndex >= graphManager->graphs.size()) {
             return false;
         }
 
-        const auto animationGraph = graphManager->graphs[runtime.activeGraph].get();
+        const auto animationGraph = graphManager->graphs[graphIndex].get();
         if (!animationGraph || !animationGraph->behaviorGraph || !animationGraph->behaviorGraph->isActive) {
             return false;
         }
@@ -537,6 +629,7 @@ namespace Thread
                 pending.actor->InterruptCast(false);
                 pending.actor->StopInteractingQuick(true);
                 pending.actor->NotifyAnimationGraph("IdleFurnitureExit");
+                VRAnimObjects::Clear(pending.actor);
                 pending.actor->NotifyAnimationGraph("AnimObjectUnequip");
                 pending.actor->NotifyAnimationGraph("IdleStop");
                 pending.actor->NotifyAnimationGraph("IdleForceDefaultState");
@@ -598,9 +691,9 @@ namespace Thread
             }
             const bool firstDispatch = pending.dispatchAttempts == 0;
             if (firstDispatch) {
-                const auto& positionInfo = activeScene->GetNthPosition(pending.position);
+                const auto& actorData = activeScene->GetNthPosition(pending.position).get();
                 Collision::CollisionHandler::AddActor(pending.actor->GetFormID());
-                Registry::Scale::GetSingleton()->SetScale(pending.actor, positionInfo->data.GetRace(), positionInfo->data.GetScale());
+                Registry::Scale::GetSingleton()->SetScale(pending.actor, actorData.GetRace(), actorData.GetScale());
             }
             ReassertPlacement(pending.position, firstDispatch);
             pending.dispatchAttempts++;
@@ -608,6 +701,7 @@ namespace Thread
                 pending.retryDelay = 0.1f;
                 continue;
             }
+            VRAnimObjects::Apply(pending.actor, pending.event.c_str(), activeStage->GetPositions()[pending.position].GetOffset().ApplyReturn(baseCoordinates));
             pending.transitionAcknowledged = true;
             const auto readinessElapsed = pending.elapsed;
             pending.elapsed = 0.0f;
@@ -624,11 +718,12 @@ namespace Thread
 
         auto& runtime = graphManager->GetRuntimeData();
         RE::BSSpinLockGuard lock{ runtime.updateLock };
-        if (runtime.activeGraph >= graphManager->graphs.size()) {
+        const auto graphIndex = SceneGraphIndex(a_pending.actor, runtime.activeGraph);
+        if (graphIndex >= graphManager->graphs.size()) {
             return false;
         }
 
-        const auto animationGraph = graphManager->graphs[runtime.activeGraph].get();
+        const auto animationGraph = graphManager->graphs[graphIndex].get();
         if (!animationGraph || !animationGraph->behaviorGraph || !animationGraph->behaviorGraph->activeNodes) {
             return false;
         }
@@ -684,10 +779,11 @@ namespace Thread
                 continue;
             }
             const auto& runtime = graphManager->GetRuntimeData();
-            if (runtime.activeGraph >= graphManager->graphs.size()) {
+            const auto graphIndex = SceneGraphIndex(pending.actor, runtime.activeGraph);
+            if (graphIndex >= graphManager->graphs.size()) {
                 continue;
             }
-            const auto animationGraph = graphManager->graphs[runtime.activeGraph].get();
+            const auto animationGraph = graphManager->graphs[graphIndex].get();
             if (!animationGraph || !animationGraph->behaviorGraph || !animationGraph->behaviorGraph->activeNodes) {
                 continue;
             }
@@ -851,6 +947,8 @@ namespace Thread
         }
 
         if (synchronizationFailed) {
+            if (GetPosition(RE::PlayerCharacter::GetSingleton()))
+                VRAnimObjects::Clear(RE::PlayerCharacter::GetSingleton());
             ReleaseAnimations();
             pendingAnimations.clear();
             const auto scriptObject = Script::GetScriptObject(linkedQst, "sslThreadModel");
@@ -914,7 +1012,7 @@ namespace Thread
 
         for (auto& [position, graphMgr, lock] : lockedGraphs) {
             auto& runtime = graphMgr->GetRuntimeData();
-            const auto activeGraph = runtime.activeGraph;
+            const auto activeGraph = SceneGraphIndex(position->data.GetActor(), runtime.activeGraph);
             if (activeGraph >= graphMgr->graphs.size()) {
                 continue;
             }

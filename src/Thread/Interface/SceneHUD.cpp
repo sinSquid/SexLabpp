@@ -7,6 +7,7 @@
 #include "Elements/SceneSelectPanel.h"
 #include "Elements/ThreadConfigPanel.h"
 #include "Elements/DebugNodeDraw.h"
+#include "UI/VRPassiveHUD.h"
 
 namespace Thread::Interface
 {
@@ -44,6 +45,13 @@ namespace Thread::Interface
             return false;
         }
 
+        if (REL::Module::IsVR()) {
+            if (!GetMenuFrameworkFunction<SKSEMenuFramework::Model::RegisterHudElementFuction>("RegisterHudElement")) {
+                logger::error("[SLP_VR_HUD] Framework HUD callback API unavailable");
+                return false;
+            }
+            _passiveHUD = std::make_unique<SKSEMenuFramework::Model::HudElement>(PassiveHUDCallback);
+        }
         _registered = true;
         logger::info("SceneHUD::Register >> UI window registered");
         return true;
@@ -96,7 +104,8 @@ namespace Thread::Interface
         if (a_bindSpeedControl)
             _elements->enjoymentBarsOverlay.Init(*instance);
         _window.SetBlocksInput(false);
-        _window.Open();
+        if (!REL::Module::IsVR())
+            _window.Open();
         logger::info("SceneHUD::Init >> scene UI active");
     }
 
@@ -244,7 +253,7 @@ namespace Thread::Interface
         return Script::GetScriptObject(_linkedThread, "sslThreadModel");
     }
 
-    void SceneHUD::Render()
+    void SceneHUD::Render(bool a_passive)
     {
         const auto stateLock = Instance::LockState();
         if (_externalSceneSelect && !IsExternalSceneSelectCurrent(_linkedThread, GetExternalSceneSelectTicket())) {
@@ -257,7 +266,7 @@ namespace Thread::Interface
         if (!instance)
             return;
 
-        if (!_externalSceneSelect) {
+        if (!_externalSceneSelect && (!REL::Module::IsVR() || a_passive || _focused)) {
             const auto model = GetThreadModelScript();
             if (model) {
                 if (Script::GetTrivialProperty<bool>(model, "ElementUI_AnimSpeed"))
@@ -273,7 +282,7 @@ namespace Thread::Interface
             }
         }
 
-        if (!_focused)
+        if (a_passive || !_focused)
             return;
 
         ImGuiMCP::PushStyleVar(ImGuiMCP::ImGuiStyleVar_WindowRounding, _scale.Px(UI::Theme::Geometry.roundingPanel));
@@ -311,6 +320,12 @@ namespace Thread::Interface
         ImGuiMCP::PopStyleVar(2);
     }
 
+    void __stdcall SceneHUD::PassiveHUDCallback()
+    {
+        auto& hud = GetSingleton();
+        UI::VRPassiveHUD::Render(+[] { GetSingleton().Render(true); }, hud.ShouldRender() && hud._elements != nullptr && !hud._focused);
+    }
+
     void SceneHUD::SetFocus(bool a_focused)
     {
         const auto stateLock = Instance::LockState();
@@ -321,6 +336,8 @@ namespace Thread::Interface
 
         _focused = a_focused;
         _window.SetBlocksInput(a_focused);
+        if (REL::Module::IsVR())
+            _window.SetOpen(a_focused);
         if (!a_focused)
             CloseAllPanels();
     }

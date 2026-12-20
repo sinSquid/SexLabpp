@@ -105,7 +105,7 @@ for forbidden in ('GetThreadControl', 'AutoAdvance', 'UpdateAnimatingActorMoveme
     assert forbidden not in api and forbidden not in m['controller'].split('bool Function OpenSceneSelection()')[1].split('EndFunction')[0]
 init = function(hud, 'void SceneHUD::Init(')
 assert 'if (a_bindSpeedControl)\n            SetSpeedControl(a_quest, true);' in init
-render = function(hud, 'void SceneHUD::Render()')
+render = function(hud, 'void SceneHUD::Render(')
 assert render.index('IsExternalSceneSelectCurrent') < render.index('ShouldRender()')
 cleanup = render[render.index('if (_externalCloseRequested)'):]
 assert cleanup.index('PopStyleColor(5)') < cleanup.index('Destroy()')

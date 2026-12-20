@@ -62,10 +62,12 @@ namespace Thread::Interface
                     annotations.push_back(annotation);
             }
         }
-        Registry::Library::GetSingleton()->EditSceneIfChanged(e.scene, [&](Registry::Scene* scene) {
-            if (scene->tags.GetAnnotations() == annotations)
+        Registry::Library::GetSingleton()->EditSceneIfChanged(e.scene, [&](Registry::Animation::Scene* scene) {
+            if (scene->GetTags().GetAnnotations() == annotations)
                 return false;
-            scene->tags.SetAnnotations(annotations);
+            scene->GetTags().ClearAnnotations();
+            for (const auto& annotation : annotations)
+                scene->GetTags().AddAnnotation(annotation);
             return true;
         });
         e.annotations = trimmed;
@@ -85,20 +87,20 @@ namespace Thread::Interface
         for (const auto* sc : scenes) {
             SceneEntry e;
             e.scene = sc;
-            e.id = sc->id;
-            e.name = sc->name;
+            e.id = sc->GetId().c_str();
+            e.name = sc->GetName();
             e.isActive = (sc == active);
             if (const auto* pkg = lib->GetPackageFromScene(sc)) {
                 e.packageName = pkg->GetName().c_str();
                 e.author = pkg->GetAuthor().c_str();
             }
-            lib->ReadScene(sc, [&](const Registry::Scene* scene) {
-                for (const auto& tag : scene->tags.AsVector()) {
+            lib->ReadScene(sc, [&](const Registry::Animation::Scene* scene) {
+                for (const auto& tag : scene->GetTags().AsVector()) {
                     if (!e.tags.empty())
                         e.tags += ", ";
                     e.tags += tag.c_str();
                 }
-                for (const auto& annotation : scene->tags.GetAnnotations()) {
+                for (const auto& annotation : scene->GetTags().GetAnnotations()) {
                     if (!e.annotations.empty())
                         e.annotations += ", ";
                     e.annotations += annotation.c_str();

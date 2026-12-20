@@ -1,4 +1,5 @@
 #include "Thread.h"
+#include "VRAnimObjects.h"
 
 #include "Registry/Library.h"
 #include "Registry/Util/RayCast/Offsets.h"
@@ -10,6 +11,48 @@
 
 namespace Thread
 {
+    namespace
+    {
+        class VrikSettings
+        {
+          public:
+            virtual unsigned int getBuildNumber() = 0;
+            virtual double getSettingDouble(const char*) = 0;
+            virtual void setSettingDouble(const char*, double) = 0;
+        };
+
+        bool PlaceVRBody(RE::Actor* a_actor, const Registry::Coordinate& a_coordinate)
+        {
+            if (!REL::Module::IsVR() || !Settings::bHasVRIK || !a_actor->IsPlayerRef())
+                return false;
+            static auto* api = []() -> VrikSettings* {
+                struct Message { void* (*getAPI)(unsigned int) = nullptr; } message;
+                SKSE::GetMessagingInterface()->Dispatch(0xF2AFAEE6, &message, sizeof(Message*), "VRIK");
+                auto* result = message.getAPI ? static_cast<VrikSettings*>(message.getAPI(1)) : nullptr;
+                return result && result->getBuildNumber() >= 80123 ? result : nullptr;
+            }();
+            if (!api)
+                return false;
+            const auto target = a_coordinate.AsNiPoint();
+            const double yaw = std::fmod(a_coordinate.rotation * 57.29577951308232 + 360.0, 360.0);
+            if (!std::isfinite(target.x) || !std::isfinite(target.y) || !std::isfinite(target.z) || !std::isfinite(yaw))
+                return false;
+            if (api->getSettingDouble("lockPosition") != 2 || api->getSettingDouble("lockRotation") != 1 ||
+                std::abs(api->getSettingDouble("lockPositionX") - target.x) > 0.001 ||
+                std::abs(api->getSettingDouble("lockPositionY") - target.y) > 0.001 ||
+                std::abs(api->getSettingDouble("lockPositionZ") - target.z) > 0.001 ||
+                std::abs(std::remainder(api->getSettingDouble("lockRotationAngle") - yaw, 360.0)) > 0.001) {
+                api->setSettingDouble("lockPositionX", target.x);
+                api->setSettingDouble("lockPositionY", target.y);
+                api->setSettingDouble("lockPositionZ", target.z);
+                api->setSettingDouble("lockRotationAngle", yaw);
+                api->setSettingDouble("lockRotation", 1);
+                api->setSettingDouble("lockPosition", 2);
+            }
+            return true;
+        }
+    }
+
     uint64_t Instance::ReserveSetupTicket(RE::TESQuest* a_linkedQst, int a_revision)
     {
         const std::lock_guard setupLock{ _mSetup };
@@ -193,17 +236,32 @@ namespace Thread
         return false;
     }
 
-    void Instance::Center::SetReference(RE::TESObjectREFR* a_ref, Registry::FurnitureOffset a_offset)
+    void Instance::Center::SetReference(RE::TESObjectREFR* a_ref, Registry::FurnitureOffset a_offset, std::optional<Registry::Coordinate> a_worldCoord)
     {
         assert(alias && a_ref);
         alias->ForceRefTo(a_ref);
         offset = a_offset;
-        details = Registry::Library::GetSingleton()->GetFurnitureDetails(a_ref);
+        worldCoordinates = a_worldCoord;
+        details = a_worldCoord ? nullptr : Registry::Library::GetSingleton()->GetFurnitureDetails(a_ref);
+        playerCoordinates.reset();
+        if (REL::Module::IsVR() && Settings::bHasVRIK && a_ref->IsPlayerRef())
+            playerCoordinates = Registry::Coordinate(a_ref);
     }
 
-    void Instance::AdvanceScene(const Registry::Stage* a_nextStage)
+    Registry::Coordinate Instance::Center::GetBaseCoordinates() const
     {
-        assert(activeScene && activeScene->GetStageNodeType(a_nextStage) != Registry::Scene::NodeType::None);
+        if (worldCoordinates) {
+            return *worldCoordinates;
+        }
+        if (GetRef()) {
+            return offset.offset.ApplyReturn(GetCoordinates());
+        }
+        return {};
+    }
+
+    void Instance::AdvanceScene(const Registry::Animation::Stage* a_nextStage)
+    {
+        assert(activeScene && a_nextStage);
         if (!HasInstanceNiSurface()) {
             Interaction::NiSurface::Manager::Register(linkedQst->formID, *activeAssignment, activeScene);
         }
@@ -215,7 +273,7 @@ namespace Thread
         pendingAnimations.reserve(activeAssignment->size());
         for (size_t i = 0; i < activeAssignment->size(); i++) {
             const auto& actor = activeAssignment->at(i);
-            const auto& animationEvent = activeScene->GetNthAnimationEvent(a_nextStage, i);
+            const auto& animationEvent = a_nextStage->GetAnimationEvent(i);
 
             pendingAnimations.emplace_back(actor, animationEvent, i);
         }
@@ -231,17 +289,17 @@ namespace Thread
         }
     }
 
-    bool Instance::SetActiveScene(const Registry::Scene* a_scene)
+    bool Instance::SetActiveScene(const Registry::Animation::Scene* a_scene)
     {
         assert(a_scene);
         if (!a_scene->IsCompatibleFurniture(center.offset.type)) {
-            logger::warn("Scene {} is not compatible with center reference {}.", a_scene->id, center.GetRef()->GetFormID());
+            logger::warn("Scene {} is not compatible with center reference {}.", a_scene->GetId(), center.GetRef()->GetFormID());
             return false;
         }
         const auto fragments = positions | std::views::transform([](const auto& position) { return position.data; }) | std::ranges::to<std::vector>();
         auto newAssignments = a_scene->FindAssignments(fragments);
         if (newAssignments.empty()) {
-            logger::warn("Scene {} has no valid assignments.", a_scene->id);
+            logger::warn("Scene {} has no valid assignments.", a_scene->GetId());
             return false;
         }
         CancelFixedLengthTimer();
@@ -258,9 +316,9 @@ namespace Thread
         for (auto&& p : positions) {
             p.uniquePermutations = static_cast<uint8_t>(uniquePositions[p.data.GetActor()].size());
         }
-        baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
+        baseCoordinates = center.GetBaseCoordinates();
         Registry::Library::GetSingleton()->ReadScene(activeScene, [&](const auto* scene) {
-            scene->furnitureOffset.Apply(baseCoordinates);
+            scene->GetFurnitureOffset().Apply(baseCoordinates);
         });
         activeAssignment = assignments.begin();
         ++interactionLayout;
@@ -270,13 +328,13 @@ namespace Thread
         return true;
     }
 
-    const std::vector<const Registry::Scene*>& Instance::GetThreadScenes(SceneType a_type) const
+    const std::vector<const Registry::Animation::Scene*>& Instance::GetThreadScenes(SceneType a_type) const
     {
         assert(a_type < SceneType::Total);
         return scenes[a_type];
     }
 
-    std::span<const Registry::Scene* const> Instance::GetThreadScenes() const
+    std::span<const Registry::Animation::Scene* const> Instance::GetThreadScenes() const
     {
         for (auto&& sceneVec : scenes) {
             if (std::ranges::contains(sceneVec, activeScene)) {
@@ -292,6 +350,18 @@ namespace Thread
         return *activeAssignment;
     }
 
+    std::vector<const RE::TESObjectREFR*> Instance::GetPositionRefs() const
+    {
+        std::vector<const RE::TESObjectREFR*> ret{};
+        ret.reserve(positions.size());
+        for (const auto& p : positions) {
+            if (const auto act = p.data.GetActor()) {
+                ret.push_back(act);
+            }
+        }
+        return ret;
+    }
+
     Instance::Position* Instance::GetPosition(RE::Actor* a_actor)
     {
         assert(a_actor);
@@ -301,18 +371,6 @@ namespace Thread
             }
         }
         return nullptr;
-    }
-
-    const Registry::PositionInfo* Instance::GetPositionInfo(RE::Actor* a_actor)
-    {
-        assert(a_actor);
-        const auto i = std::distance(activeAssignment->begin(), std::find(activeAssignment->begin(), activeAssignment->end(), a_actor));
-        assert(i >= 0);
-        if (static_cast<size_t>(i) >= activeAssignment->size()) {
-            logger::warn("Actor {} is not part of the current scene.", a_actor->GetFormID());
-            return nullptr;
-        }
-        return activeScene->GetNthPosition(i);
     }
 
     void Instance::UpdatePlacement(RE::Actor* a_actor)
@@ -330,11 +388,15 @@ namespace Thread
     void Instance::ReassertPlacement(size_t a_position, bool a_force)
     {
         const auto actor = activeAssignment->at(a_position);
-        const auto& position = activeStage->positions[a_position];
+        const auto& position = activeStage->GetPositions()[a_position];
         auto coordinate = baseCoordinates;
         Registry::Library::GetSingleton()->ReadScene(activeScene, [&](const auto*) {
-            position.offset.Apply(coordinate);
+            position.GetOffset().Apply(coordinate);
         });
+        if (PlaceVRBody(actor, coordinate)) {
+            VRAnimObjects::Update(actor, coordinate);
+            return;
+        }
         constexpr float positionToleranceSquared = 0.25f;
         constexpr float rotationTolerance = 0.008726646f;
         constexpr float fullRotation = 6.283185307f;
@@ -352,29 +414,42 @@ namespace Thread
             logger::error("ReplaceCenterRef is not on valid thread, this should never happen and can cause random CTD/freezes");
         }
         assert(a_ref);
-        if (a_ref == center.GetRef() && !a_ref->IsPlayerRef()) {
+        if (a_ref == center.GetRef() && !center.worldCoordinates && !a_ref->IsPlayerRef()) {
             return false;
         }
-        const auto centerStr = center.offset.type.ToString();
+        if (!activeScene || !activeStage) {
+            logger::warn("ReplaceCenterRef called without an active scene or stage.");
+            return false;
+        }
+
         const auto* details = Registry::Library::GetSingleton()->GetFurnitureDetails(a_ref);
         if (!details) {
-            if (!center.offset.type.IsNone()) {
-                constexpr auto nonStr = Registry::FurnitureType::ToString<Registry::FurnitureType::None>();
-                logger::warn("Mismatched furniture type. Expected {} but got {} for reference {:X}", centerStr, nonStr, a_ref->GetFormID());
+            if (!activeScene->IsCompatibleFurniture(Registry::FurnitureType::None)) {
+                logger::warn("Scene {} requires furniture and cannot relocate to non-furniture reference {:X}.", activeScene->GetId(), a_ref->GetFormID());
                 return false;
             }
             center.SetReference(a_ref, {});
         } else {
-            const auto inBounds = details->GetClosestCoordinatesInBound(a_ref, center.offset.type.value, center.GetRef());
-            if (inBounds.empty()) {
-                logger::warn("Reference {:X} is not compatible with any scene.", a_ref->GetFormID());
-                return false;
+            const auto allowedTypes = activeScene->GetFurnitureTypes();
+            auto* proximityRef = center.GetRef() ? center.GetRef() : a_ref;
+            auto candidates = details->GetClosestCoordinatesInBound(a_ref, allowedTypes, proximityRef, GetPositionRefs());
+            if (candidates.empty()) {
+                candidates = details->GetClosestCoordinates(a_ref, allowedTypes, proximityRef);
             }
-            center.SetReference(a_ref, inBounds.front());
+            const auto matched = PickFurnitureOffset(candidates, [&](Registry::FurnitureType a_type) { return activeScene->IsCompatibleFurniture(a_type); });
+            if (!matched) {
+                if (!activeScene->IsCompatibleFurniture(Registry::FurnitureType::None)) {
+                    logger::warn("Reference {:X} is not compatible with active scene {}.", a_ref->GetFormID(), activeScene->GetId());
+                    return false;
+                }
+                center.SetReference(a_ref, {});
+            } else {
+                center.SetReference(a_ref, *matched);
+            }
         }
-        baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
+        baseCoordinates = center.GetBaseCoordinates();
         Registry::Library::GetSingleton()->ReadScene(activeScene, [&](const auto* scene) {
-            scene->furnitureOffset.Apply(baseCoordinates);
+            scene->GetFurnitureOffset().Apply(baseCoordinates);
         });
         AdvanceScene(activeStage);
         return true;
@@ -387,15 +462,15 @@ namespace Thread
 
         // scene/furniture offset
         if (actorFormId == 0) {
-            baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
-            Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Scene* scene) {
-                const bool changed = scene->furnitureOffset.SetOffset(value, axis);
-                scene->furnitureOffset.Apply(baseCoordinates);
+            baseCoordinates = center.GetBaseCoordinates();
+            Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Animation::Scene* scene) {
+                const bool changed = scene->GetFurnitureOffset().SetOffset(value, axis);
+                scene->GetFurnitureOffset().Apply(baseCoordinates);
                 return changed;
             });
             RealignActors();
 
-        // position offset
+            // position offset
         } else {
             const auto it = std::find_if(activeAssignment->begin(), activeAssignment->end(),
                 [&](RE::Actor* a) { return a && a->GetFormID() == actorFormId; });
@@ -404,15 +479,15 @@ namespace Thread
             const auto posIdx = static_cast<size_t>(std::distance(activeAssignment->begin(), it));
 
             const bool stageOnly = GetThreadProperty<bool>("VarUI_AdjustStage");
-            Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Scene* scene) {
+            Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Animation::Scene* scene) {
                 if (stageOnly) {
-                    auto* stage = scene->GetStageByID(activeStage->id);
-                    return stage && posIdx < stage->positions.size() && stage->positions[posIdx].offset.SetOffset(value, axis);
+                    auto* stage = scene->GetStageById(activeStage->GetId());
+                    return stage && posIdx < stage->GetPositions().size() && stage->GetPositions()[posIdx].GetOffset().SetOffset(value, axis);
                 }
                 bool changed = false;
-                scene->ForEachStage([&](Registry::Stage* stage) {
-                    if (posIdx < stage->positions.size())
-                        changed |= stage->positions[posIdx].offset.SetOffset(value, axis);
+                scene->ForEachStage([&](Registry::Animation::Stage* stage) {
+                    if (posIdx < stage->GetPositions().size())
+                        changed |= stage->GetPositions()[posIdx].GetOffset().SetOffset(value, axis);
                     return false;
                 });
                 return changed;
@@ -425,16 +500,16 @@ namespace Thread
     {
         if (!activeScene || !activeStage)
             return;
-        Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Scene* scene) {
+        Registry::Library::GetSingleton()->EditSceneIfChanged(activeScene, [&](Registry::Animation::Scene* scene) {
             bool changed = false;
             if (hasFurn) {
-                changed = scene->furnitureOffset.ResetOffset();
-                baseCoordinates = center.offset.offset.ApplyReturn(center.GetRef());
-                scene->furnitureOffset.Apply(baseCoordinates);
+                changed = scene->GetFurnitureOffset().ResetOffset();
+                baseCoordinates = center.GetBaseCoordinates();
+                scene->GetFurnitureOffset().Apply(baseCoordinates);
             }
-            scene->ForEachStage([&](Registry::Stage* stage) {
-                for (auto&& pos : stage->positions)
-                    changed |= pos.offset.ResetOffset();
+            scene->ForEachStage([&](Registry::Animation::Stage* stage) {
+                for (auto&& pos : stage->GetPositions())
+                    changed |= pos.GetOffset().ResetOffset();
                 return false;
             });
             return changed;

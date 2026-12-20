@@ -31,7 +31,7 @@ namespace Registry
             }
         };
 
-        fs::path PackageSettingsPath(const fs::path& a_directory, const AnimPackage& a_package)
+        fs::path PackageSettingsPath(const fs::path& a_directory, const Animation::AnimPack& a_package)
         {
             const auto filename = std::format("{}_{}.yaml", a_package.GetName().data(), a_package.GetHash());
             return Util::RegistrySettingsPath(a_directory, filename);
@@ -186,14 +186,14 @@ namespace Registry
             std::string filename;
             try {
                 filename = file.filename().string();
-                auto package = std::make_unique<AnimPackage>(file);
-                std::vector<std::unordered_set<ActorFragment::FragmentHash>> sceneKeys(package->scenes.size());
-                for (std::size_t i = 0; i < package->scenes.size(); ++i) {
-                    const auto& scene = package->scenes[i];
+                auto package = std::make_unique<Animation::AnimPack>(file);
+                std::vector<std::unordered_set<ActorFragment::FragmentHash>> sceneKeys(package->GetScenes().size());
+                for (std::size_t i = 0; i < package->GetScenes().size(); ++i) {
+                    const auto& scene = package->GetScenes()[i];
                     std::vector<std::vector<ActorFragment>> positionFragments;
-                    positionFragments.reserve(scene->positions.size());
-                    for (const auto& position : scene->positions)
-                        positionFragments.push_back(position.data.Split());
+                    positionFragments.reserve(scene->GetNumPositions());
+                    for (const auto& position : scene->GetPositions())
+                        positionFragments.push_back(position.get().Split());
                     sceneKeys[i] = ActorFragment::MakeSceneHashes(positionFragments);
                 }
                 {
@@ -221,7 +221,7 @@ namespace Registry
             std::unique_lock lock{ _mScenes };
             SceneCountIndex index;
             for (const auto& [id, scene] : sceneMap)
-                index[scene->positions.size()].push_back(scene);
+                index[scene->GetNumPositions()].push_back(scene);
             scenesByActorCount.emplace(std::move(index));
         });
         RunRegistryJob("Failed to index scenes by name", [&] {
@@ -229,8 +229,8 @@ namespace Registry
             SceneNameIndex names;
             names.reserve(sceneMap.size());
             for (const auto& package : packages) {
-                for (const auto& scene : package->scenes)
-                    names.try_emplace(RE::BSFixedString{ scene->name }, scene.get());
+                for (const auto& scene : package->GetScenes())
+                    names.try_emplace(RE::BSFixedString{ scene->GetName() }, scene.get());
             }
             scenesByName.emplace(std::move(names));
         });
@@ -243,7 +243,7 @@ namespace Registry
         if (!fs::exists(directory))
             return;
         std::unique_lock lock{ _mScenes };
-        std::map<fs::path, std::vector<const AnimPackage*>, SceneSettingsPathLess> filePackages;
+        std::map<fs::path, std::vector<const Animation::AnimPack*>, SceneSettingsPathLess> filePackages;
         for (const auto& package : packages) {
             RunRegistryJob("Failed to identify animation package settings", [&] {
                 const auto filename = PackageSettingsPath(SCENE_USER_CONFIG, *package).filename();
@@ -260,25 +260,25 @@ namespace Registry
                     continue;
                 // A generated file belongs to its package(s). Match the last local ID
                 // in publication order, just as SaveScenes does for a shared filename.
-                std::unordered_map<std::string_view, Scene*> localScenes;
+                std::unordered_map<std::string_view, Animation::Scene*> localScenes;
                 if (const auto group = filePackages.find(file.path().filename()); group != filePackages.end()) {
                     for (const auto* package : group->second) {
-                        for (const auto& scene : package->scenes)
-                            localScenes.insert_or_assign(scene->id, scene.get());
+                        for (const auto& scene : package->GetScenes())
+                            localScenes.insert_or_assign(scene->GetId().c_str(), scene.get());
                     }
                 }
-                std::unordered_set<Scene*> applied;
+                std::unordered_set<Animation::Scene*> applied;
                 for (const auto& entry : *root) {
                     if (!entry.first.IsScalar())
                         continue;
                     const auto& id = entry.first.Scalar();
-                    Scene* target = nullptr;
+                    Animation::Scene* target = nullptr;
                     if (const auto local = localScenes.find(id); local != localScenes.end()) {
                         target = local->second;
                     } else {
                         // Preserve standalone user YAML and entries referencing another package.
                         const auto found = sceneMap.find(RE::BSFixedString{ id.c_str() });
-                        if (found != sceneMap.end() && id == found->second->id)
+                        if (found != sceneMap.end() && id == found->second->GetId().c_str())
                             target = found->second;
                     }
                     if (target && applied.insert(target).second) {
@@ -661,7 +661,7 @@ namespace Registry
         const std::lock_guard saveLock{ _sceneSaveMutex };
         struct FileGroup
         {
-            std::vector<const AnimPackage*> owners;
+            std::vector<const Animation::AnimPack*> owners;
             bool edited{ false };
         };
         std::map<fs::path, FileGroup, SceneSettingsPathLess> files;
@@ -697,10 +697,10 @@ namespace Registry
                     const std::shared_lock lock{ _mScenes };
                     for (auto* package : group.owners) {
                         generations.push_back(package->editGeneration);
-                        for (const auto& scene : package->scenes) {
+                        for (const auto& scene : package->GetScenes()) {
                             YAML::Node node;
                             scene->Save(node);
-                            data[scene->id] = node;
+                            data[scene->GetId().c_str()] = node;
                         }
                     }
                 }

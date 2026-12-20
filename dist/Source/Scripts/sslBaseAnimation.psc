@@ -55,7 +55,7 @@ String Function _GetName()
 EndFunction
 
 String[] Function _GetTags()
-	return PapyrusUtil.MergeStringArray(SexLabRegistry.GetSceneTags(Registry), SexLabRegistry.GetSceneAnnotations(Registry))
+	return SexLabRegistry.GetSceneTags(Registry)
 EndFunction
 Function _SetTags(String[] asSet)
 	int i = 0

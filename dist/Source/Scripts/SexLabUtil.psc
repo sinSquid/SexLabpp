@@ -140,6 +140,10 @@ Function ToggleFreeCamera(int aiForceState = -1) global
 			cameraThread.RelinquishSceneFreeCamera()
 		EndIf
 	EndIf
+	If (bVRMode && aiForceState == 0)
+		Utility.SetIniBool("bDisablePlayerCollision:Havok", false)
+		return
+	EndIf
 	If (Game.GetCameraState() == 3)
 		If (aiForceState != 1)
 			If (!bVRMode)
@@ -214,7 +218,12 @@ Function SetActorMovement(Actor akActor, int aiMovement) global
 		EndWhile
 		bool bVRTPP = bVRMode && (GetConfig().POVModeVR == 2) ;VRIK_TPP_FREE
 		Game.SetPlayerAIDriven(!bVRTPP)
-		Game.DisablePlayerControls(abMovement=!bVRTPP, abCamSwitch=true, abSneaking=true, abMenu=false)
+		If (bVRMode)
+			Game.EnablePlayerControls(abMovement=true, abFighting=false, abCamSwitch=false, abLooking=true, abSneaking=false, abMenu=true, abActivate=false, abJournalTabs=true)
+			Game.DisablePlayerControls(abMovement=false, abFighting=true, abCamSwitch=true, abLooking=false, abSneaking=true, abMenu=false, abActivate=true, abJournalTabs=false)
+		Else
+			Game.DisablePlayerControls(abMovement=true, abCamSwitch=true, abSneaking=true, abMenu=false)
+		EndIf
 	Else
 		Game.SetPlayerAIDriven(false)
 		If (aiMovement == 1) ;UNLOCK

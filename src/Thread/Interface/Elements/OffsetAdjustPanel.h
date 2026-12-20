@@ -42,8 +42,8 @@ namespace Thread::Interface
             RE::Actor* actor{};
             std::uint32_t formId{};
             std::size_t positionIndex{};
-            const Registry::Scene* sourceScene{};
-            const Registry::Stage* sourceStage{};
+            const Registry::Animation::Scene* sourceScene{};
+            const Registry::Animation::Stage* sourceStage{};
             std::uint32_t mappingRevision{};
             std::string label;
             std::array<AxisState, kAxisDefinitions.size()> axes{};
@@ -58,7 +58,7 @@ namespace Thread::Interface
         void OnSetAdjustStageOnly(SceneHUD& a_hud, bool a_state);
 
         void RefreshTargets(SceneHUD& a_hud);
-        void RefreshValues(TargetItem& a_target, const Registry::Scene* scene, const Registry::Stage* stage,
+        void RefreshValues(TargetItem& a_target, const Registry::Animation::Scene* scene, const Registry::Animation::Stage* stage,
             const std::vector<RE::Actor*>& actors, bool remap, bool newSetup);
         void RenderTargetCard(SceneHUD& a_hud, TargetItem& a_target, std::size_t a_targetIndex);
         bool OffsetTrack(UI::Scale& a_scale, const AxisDefinition& a_axis, AxisState& a_state, float a_width, bool& a_draggingOut);

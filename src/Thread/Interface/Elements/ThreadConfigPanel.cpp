@@ -51,7 +51,7 @@ namespace Thread::Interface
         const auto index = Random::draw<std::size_t>(0, static_cast<std::size_t>(count - 1));
         const auto* selected = *std::ranges::next(choices.begin(), static_cast<std::ptrdiff_t>(index));
         Script::DispatchMethodCall(a_hud.GetThreadScript(), "ResetScene",
-            a_hud.GetCallback(), RE::BSFixedString{ selected->id.c_str() });
+            a_hud.GetCallback(), RE::BSFixedString{ selected->GetId() });
     }
 
     void ThreadConfigPanel::OnMoveScene(SceneHUD& a_hud)

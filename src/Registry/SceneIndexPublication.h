@@ -18,11 +18,11 @@ namespace Registry
             bool inserted;
         };
         std::vector<IdChange> idChanges;
-        idChanges.reserve(package->scenes.size());
+        idChanges.reserve(package->GetScenes().size());
         std::vector<const typename Buckets::key_type*> newBuckets;
         std::size_t started = 0;
         try {
-            for (const auto& scene : package->scenes) {
+            for (const auto& scene : package->GetScenes()) {
                 const auto& sceneKeys = keys[started];
                 ++started;  // Include this scene even if only some bucket appends succeed.
                 for (const auto& key : sceneKeys) {
@@ -34,7 +34,7 @@ namespace Registry
                     }
                     bucket->second.push_back(scene.get());
                 }
-                auto [entry, inserted] = byId.try_emplace(scene->id, nullptr);
+                auto [entry, inserted] = byId.try_emplace(scene->GetId(), nullptr);
                 idChanges.push_back({ entry, entry->second, inserted });
                 entry->second = scene.get();
                 owners.emplace(scene.get(), package.get());
@@ -50,7 +50,7 @@ namespace Registry
             }
             while (started > 0) {
                 const auto i = --started;
-                const auto* scene = package->scenes[i].get();
+                const auto* scene = package->GetScenes()[i].get();
                 owners.erase(scene);
                 for (const auto& key : keys[i]) {
                     auto bucket = buckets.find(key);

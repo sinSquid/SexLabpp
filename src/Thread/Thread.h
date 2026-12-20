@@ -28,8 +28,16 @@ namespace Thread
             Total
         };
 
-        using FurnitureMapping = std::vector<std::pair<RE::TESObjectREFR*, Registry::FurnitureOffset>>;
-        using SceneMapping = std::array<std::vector<const Registry::Scene*>, SceneType::Total>;
+        struct FurnitureCandidate
+        {
+            RE::TESObjectREFR* ref{ nullptr };
+            Registry::FurnitureOffset offset{};
+            std::optional<Registry::Coordinate> worldCoordinates{};
+            RE::FormID displayFormId{ 0 };
+        };
+
+        using FurnitureMapping = std::vector<FurnitureCandidate>;
+        using SceneMapping = std::array<std::vector<const Registry::Animation::Scene*>, SceneType::Total>;
 
       public:
         struct Position
@@ -58,11 +66,15 @@ namespace Thread
               alias(alias) {}
             ~Center() = default;
 
-            void SetReference(RE::TESObjectREFR* a_ref, Registry::FurnitureOffset a_offset);
-            RE::TESObjectREFR* GetRef() { return alias->GetReference(); }
+            void SetReference(RE::TESObjectREFR* a_ref, Registry::FurnitureOffset a_offset, std::optional<Registry::Coordinate> a_worldCoord = std::nullopt);
+            RE::TESObjectREFR* GetRef() const { return alias->GetReference(); }
+            Registry::Coordinate GetCoordinates() const { return playerCoordinates ? *playerCoordinates : Registry::Coordinate(GetRef()); }
+            Registry::Coordinate GetBaseCoordinates() const;
 
             RE::BGSRefAlias* alias;
             Registry::FurnitureOffset offset{};
+            std::optional<Registry::Coordinate> worldCoordinates{};
+            std::optional<Registry::Coordinate> playerCoordinates{};
             const Registry::FurnitureDetails* details{ nullptr };
         };
 
@@ -108,6 +120,11 @@ namespace Thread
         static void FinalizeCenterRefSelection(RE::TESQuest* a_linkedQst, uint64_t a_ticket);
         static bool DispatchContinueSetup(RE::TESQuest* a_linkedQst, bool a_result, int a_revision);
         static void UpdateAnimations(float a_delta);
+        static void RestoreActorsAfterLoad();
+        // For an actor RestoreActorsAfterLoad locked again, once: clears its saved controller flags and moves it off the
+        // scene position
+        static void ReleaseActorAfterLoad(RE::Actor* a_actor);
+        static void ClearActorsAfterLoad();
 
       public:
         bool HasInstanceNiSurface() const { return GetInstanceNiSurface() != nullptr; }
@@ -117,26 +134,25 @@ namespace Thread
             Interaction::NiSurface::Manager::Unregister(linkedQst->GetFormID());
         }
 
-        void AdvanceScene(const Registry::Stage* a_nextStage);
+        void AdvanceScene(const Registry::Animation::Stage* a_nextStage);
         bool BeginActorRecovery();
         bool BeginPlayerDialogueWait();
         bool BeginPlayerSheatheWait();
         void RealignActors();
-        bool SetActiveScene(const Registry::Scene* a_scene);
-        const Registry::Scene* GetActiveScene() { return activeScene; }
-        const Registry::Stage* GetActiveStage() { return activeStage; }
+        bool SetActiveScene(const Registry::Animation::Scene* a_scene);
+        const Registry::Animation::Scene* GetActiveScene() { return activeScene; }
+        const Registry::Animation::Stage* GetActiveStage() { return activeStage; }
         int GetSetupRevision() const { return setupRevision; }
         uint64_t GetInteractionLayout() const { return interactionLayout; }
         uint32_t GetCurrentHudMask(Position& a_position, bool a_refreshContacts = false);
         uint64_t GetSetupTicket() const { return setupTicket; }
         float GetPreparationElapsedTime(int a_revision) const { return a_revision == setupRevision ? static_cast<float>(preparationElapsed) : -1.0f; }
-        const std::vector<const Registry::Scene*>& GetThreadScenes(SceneType a_type) const;
+        const std::vector<const Registry::Animation::Scene*>& GetThreadScenes(SceneType a_type) const;
         // The caller retains Instance::Access while reading the view.
-        std::span<const Registry::Scene* const> GetThreadScenes() const;
+        std::span<const Registry::Animation::Scene* const> GetThreadScenes() const;
 
         const std::vector<RE::Actor*>& GetActors();
         Position* GetPosition(RE::Actor* a_actor);
-        const Registry::PositionInfo* GetPositionInfo(RE::Actor* a_actor);
         void UpdatePlacement(RE::Actor* a_actor);
 
         RE::TESObjectREFR* GetCenterRef() { return center.GetRef(); }
@@ -244,8 +260,8 @@ namespace Thread
         Registry::Coordinate baseCoordinates{};
         std::vector<std::vector<RE::Actor*>> assignments{};
         std::vector<std::vector<RE::Actor*>>::iterator activeAssignment{ assignments.end() };
-        const Registry::Scene* activeScene{ nullptr };
-        const Registry::Stage* activeStage{ nullptr };
+        const Registry::Animation::Scene* activeScene{ nullptr };
+        const Registry::Animation::Stage* activeStage{ nullptr };
         SceneMapping scenes{};
         std::vector<PendingAnimation> pendingAnimations{};
         std::vector<PendingRecovery> pendingRecoveries{};
@@ -256,6 +272,7 @@ namespace Thread
         bool playerDialoguePending{ false };
         bool playerSheatheActionSubmitted{ false };
         bool playerSheathePending{ false };
+        bool isEnding{ false };
         float animationPlaybackSpeed{ 1.0f };
         FixedLengthTimer fixedLengthTimer{};
 
@@ -275,11 +292,13 @@ namespace Thread
         void FinalizeInstanceMake();
         RE::Actor* InitializeReferences(const std::vector<RE::Actor*>& a_submissives);
         std::vector<Registry::ActorFragment> InitializeScenes(const SceneMapping& a_scenes, FurniturePreference a_furniturePreference);
-        std::vector<const Registry::Scene*>& InitializeCenter(RE::Actor* centerAct, FurniturePreference furniturePreference);
-        bool InitializeFixedCenter(RE::Actor* centerAct, std::vector<const Registry::Scene*>& prioScenes, REX::EnumSet<Registry::FurnitureType::Value> sceneTypes);
+        std::vector<const Registry::Animation::Scene*>& InitializeCenter(RE::Actor* centerAct, FurniturePreference furniturePreference);
+        bool InitializeFixedCenter(RE::Actor* centerAct, std::vector<const Registry::Animation::Scene*>& prioScenes, REX::EnumSet<Registry::FurnitureType::Value> sceneTypes);
         CenterSelection GetSelectionMethod(FurniturePreference furniturePreference);
         bool OpenCenterRefMenu();
         FurnitureMapping GetUniqueFurnituesOfTypeInBound(RE::Actor* a_centerAct, REX::EnumSet<Registry::FurnitureType::Value> a_furnitureTypes);
+        std::vector<const RE::TESObjectREFR*> GetPositionRefs() const;
+        static std::optional<Registry::FurnitureOffset> PickFurnitureOffset(const std::vector<Registry::FurnitureOffset>& a_offsets, const std::function<bool(Registry::FurnitureType)>& a_isCompatible);
         bool GetActiveClips(RE::Actor* a_actor, std::vector<ActiveClip>& a_clips) const;
         bool QueueActorRecoveries(bool a_preparationBarrier);
         void TryStartAnimations();

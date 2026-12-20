@@ -1,6 +1,5 @@
 #include "sslThreadLibrary.h"
 
-#include "Registry/Define/Animation.h"
 #include "Registry/Define/Fragment.h"
 #include "Registry/Define/Furniture.h"
 #include "Registry/Define/RaceKey.h"
@@ -23,13 +22,19 @@ namespace Papyrus::ThreadLibrary
         const auto center = a_center->GetPosition();
         std::vector<RE::TESObjectREFR*> ret{};
         Util::ForEachObjectInRange(a_center, a_radius, [&](RE::TESObjectREFR* ref) {
-            const auto base = ref ? ref->GetBaseObject() : nullptr;
-            if (!base || !base->Is(RE::FormType::Furniture))
+            if (!ref || ref->IsDisabled() || ref->IsDeleted()) {
                 return RE::BSContainer::ForEachResult::kContinue;
-            if (a_radiusZ > 0.0f && std::fabs(center.z - ref->GetPosition().z) > a_radiusZ)
+            }
+            const auto base = ref->GetBaseObject();
+            if (!base || !base->Is(RE::FormType::Furniture)) {
                 return RE::BSContainer::ForEachResult::kContinue;
-            if (Registry::FurnitureType::IsBedType(ref))
+            }
+            if (a_radiusZ > 0.0f && std::fabs(center.z - ref->GetPosition().z) > a_radiusZ) {
+                return RE::BSContainer::ForEachResult::kContinue;
+            }
+            if (Registry::FurnitureType::IsBedType(ref)) {
                 ret.push_back(ref);
+            }
             return RE::BSContainer::ForEachResult::kContinue;
         });
         std::sort(ret.begin(), ret.end(), [&](RE::TESObjectREFR* a_refA, RE::TESObjectREFR* a_refB) {
@@ -42,11 +47,18 @@ namespace Papyrus::ThreadLibrary
     {
         if (!a_reference) {
             a_vm->TraceStack("Reference is none", a_stackID);
-            return false;
+            return 0;
         }
-        // The Papyrus API uses sequential IDs; native furniture types are bit flags.
-        const auto type = Registry::FurnitureType::GetBedType(a_reference);
-        return type.Is(Registry::FurnitureType::BedDouble) ? 3 : static_cast<int32_t>(type.value);
+        switch (Registry::FurnitureType::GetBedType(a_reference).value) {
+        case Registry::FurnitureType::BedRoll:
+            return 1;
+        case Registry::FurnitureType::BedSingle:
+            return 2;
+        case Registry::FurnitureType::BedDouble:
+            return 3;
+        default:
+            return 0;
+        }
     }
 
     bool IsBed(VM* a_vm, RE::VMStackID a_stackID, RE::StaticFunctionTag*, RE::TESObjectREFR* a_reference)
@@ -246,15 +258,15 @@ namespace Papyrus::ThreadLibrary
         };
         appendUnique(a_includes);
         appendUnique(valids);
-        if (candidates.size() < scene->positions.size())
+        if (candidates.size() < scene->GetPositions().size())
             return {};
 
-        ret.resize(scene->positions.size());
+        ret.resize(scene->GetPositions().size());
         std::vector<int> candidateOwner(candidates.size(), -1);
-        std::vector<std::vector<bool>> compatible(scene->positions.size(), std::vector<bool>(candidates.size()));
-        for (size_t slot = 0; slot < scene->positions.size(); ++slot) {
+        std::vector<std::vector<bool>> compatible(scene->GetPositions().size(), std::vector<bool>(candidates.size()));
+        for (size_t slot = 0; slot < scene->GetPositions().size(); ++slot) {
             for (size_t candidate = 0; candidate < candidates.size(); ++candidate)
-                compatible[slot][candidate] = scene->positions[slot].CanFillPosition(candidates[candidate]);
+                compatible[slot][candidate] = scene->GetPositions()[slot].CanFillPosition(candidates[candidate]);
         }
         const auto assignPosition = [&](auto&& self, size_t slot, std::vector<bool>& visited) -> bool {
             // Keep the old first-compatible ordering when a free candidate works;
@@ -276,7 +288,7 @@ namespace Papyrus::ThreadLibrary
             }
             return false;
         };
-        for (size_t slot = 0; slot < scene->positions.size(); ++slot) {
+        for (size_t slot = 0; slot < scene->GetPositions().size(); ++slot) {
             std::vector<bool> visited(candidates.size(), false);
             if (!assignPosition(assignPosition, slot, visited))
                 return {};
@@ -301,7 +313,7 @@ namespace Papyrus::ThreadLibrary
             a_vm->TraceStack("Cannot sort actors by a none scene", a_stackID);
             return a_positions;
         }
-        auto subcount = scene->CountSubmissives();
+        auto subcount = scene->GetNumSubmissives();
         std::vector<Registry::ActorFragment> fragments;
         for (auto&& actor : a_positions) {
             const auto submissive = subcount > 0 && std::find(a_submissives.begin(), a_submissives.end(), actor) != a_submissives.end();

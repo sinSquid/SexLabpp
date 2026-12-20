@@ -861,7 +861,7 @@ State Animating
 			_LoopLovenseDelay -= UPDATE_INTERVAL
 		EndIf
 		; VRIK (Comeback: Is this always needed or upon offset changes only?) (How does this interfere with POV switching?)
-		If ((_ActorRef == _PlayerRef) && (_Config.POVModeVR == _Config.VRIK_FPP_FREE))
+		If ((_ActorRef == _PlayerRef) && (_Config.POVModeVR == _Config.VRIK_FPP_HMD || _Config.POVModeVR == _Config.VRIK_FPP_FREE))
 			_VRIKRestoreInTicks = _Config.UpdatePositioningVRIK(_VRIKRestoreInTicks)
 			If (_VRIKRestoreInTicks < 0)
 				_VRIKRestoreInTicks = 0
@@ -884,7 +884,8 @@ State Animating
 		RefreshExpression()
 	EndFunction
 	Function RefreshExpressionEx(float afStrength)
-		If (_sex > 2)
+		If (_sex > 2 || !_Config.UseExpressions)
+			; Expressions off: the user gave the face to another mod, so the mouth is left alone too
 			return
 		ElseIf (sslBaseExpression.IsMouthOpen(_ActorRef))
 			If (!OpenMouth)
@@ -895,7 +896,7 @@ State Animating
 			Utility.Wait(0.7)
 		EndIf
 		String expression = GetActorExpression()
-		If (expression && _Config.UseExpressions && _livestatus == LIVESTATUS_ALIVE)
+		If (expression && _livestatus == LIVESTATUS_ALIVE)
 			sslBaseExpression.ApplyExpression(expression, _ActorRef, afStrength)
 		EndIf
 		If (_Config.DebugMode)
@@ -1039,12 +1040,12 @@ State Animating
 	EndFunction
 
 	Function ResetPositionForSceneChange(int aiStripData, int aiPositionGenders, int aiRevision)
-		Actor actorRef = _ActorRef
-		If (!actorRef || !_Thread.IsCurrentPlayback(aiRevision))
+		Actor sceneActor = _ActorRef
+		If (!sceneActor || !_Thread.IsCurrentPlayback(aiRevision))
 			return
 		EndIf
-		Form[] equipment = StripByDataForSceneChange(aiStripData, GetStripSettings(), _stripCstm, _equipment, actorRef, aiRevision)
-		If (actorRef != _ActorRef || !_Thread.IsCurrentPlayback(aiRevision))
+		Form[] equipment = StripByDataForSceneChange(aiStripData, GetStripSettings(), _stripCstm, _equipment, sceneActor, aiRevision)
+		If (sceneActor != _ActorRef || !_Thread.IsCurrentPlayback(aiRevision))
 			return
 		EndIf
 		_stripData = aiStripData
@@ -1052,14 +1053,14 @@ State Animating
 		_useStrapon = _sex == 1 && Math.LogicalAnd(aiPositionGenders, 0x2) == 0
 		Form accessory = _Strapon
 		bool equipAccessory = _useStrapon
-		If (accessory && actorRef.IsEquipped(accessory) != equipAccessory && TrackSceneChangeAccessory(actorRef, accessory, equipAccessory, aiRevision))
-			If (actorRef != _ActorRef || accessory != _Strapon || equipAccessory != _useStrapon || !_Thread.IsCurrentPlayback(aiRevision))
+		If (accessory && sceneActor.IsEquipped(accessory) != equipAccessory && TrackSceneChangeAccessory(sceneActor, accessory, equipAccessory, aiRevision))
+			If (sceneActor != _ActorRef || accessory != _Strapon || equipAccessory != _useStrapon || !_Thread.IsCurrentPlayback(aiRevision))
 				return
 			EndIf
 			If (equipAccessory)
-				actorRef.EquipItem(accessory, true, true)
+				sceneActor.EquipItem(accessory, true, true)
 			Else
-				actorRef.UnequipItem(accessory, true, true)
+				sceneActor.UnequipItem(accessory, true, true)
 			EndIf
 		EndIf
 	EndFunction

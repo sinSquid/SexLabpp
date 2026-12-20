@@ -139,8 +139,9 @@ void keysTest() {
 }
 
 namespace RE {using BSFixedString=std::string;}
-struct Scene {std::string id,name;};
-struct Package {std::vector<std::unique_ptr<Scene>> scenes;};
+struct Scene {std::string id,name; const std::string& GetName() const { return name; }};
+namespace Animation { using Scene = ::Scene; }
+struct Package {std::vector<std::unique_ptr<Scene>> scenes; const auto& GetScenes() const { return scenes; }};
 struct Library {
     mutable std::shared_mutex _mScenes;
     std::vector<std::unique_ptr<Package>> packages;
@@ -152,7 +153,7 @@ struct Library {
     }
     const Scene* GetSceneByName(const RE::BSFixedString&) const;
 };
-''' + function(library,"const Scene* Library::GetSceneByName(") + r'''
+''' + function(library,"const Animation::Scene* Library::GetSceneByName(") + r'''
 void namesTest() {
     Library lib;
     auto append=[&](std::string id,std::string name){

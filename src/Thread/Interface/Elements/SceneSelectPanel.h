@@ -1,7 +1,7 @@
 #pragma once
-namespace Registry
+namespace Registry::Animation
 {
-    class Scene;
+    struct Scene;
 }
 
 namespace Thread::Interface
@@ -20,7 +20,7 @@ namespace Thread::Interface
       private:
         struct SceneEntry
         {
-            const Registry::Scene* scene{};
+            const Registry::Animation::Scene* scene{};
             std::string id;
             std::string name;
             std::string packageName;

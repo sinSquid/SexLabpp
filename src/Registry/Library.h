@@ -2,7 +2,7 @@
 
 #include <shared_mutex>
 
-#include "Define/Animation.h"
+#include "Animation/AnimPack.h"
 #include "Define/Expression.h"
 #include "Define/Fragment.h"
 #include "Define/Furniture.h"
@@ -71,25 +71,26 @@ namespace Registry
         };
 
       public:
-        _NODISCARD std::vector<const Scene*> LookupScenes(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string_view>& tags, const std::vector<RE::Actor*>& a_submissives) const;
-        _NODISCARD std::vector<const Scene*> GetByTags(int32_t a_positions, const std::vector<std::string_view>& a_tags) const;
+        _NODISCARD std::vector<const Animation::Scene*> LookupScenes(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string_view>& tags, const std::vector<RE::Actor*>& a_submissives) const;
+        _NODISCARD std::vector<const Animation::Scene*> GetByTags(int32_t a_positions, const std::vector<std::string_view>& a_tags) const;
 
-        _NODISCARD const AnimPackage* GetPackageFromScene(const Scene* a_scene) const;
-        _NODISCARD const Scene* GetSceneById(const RE::BSFixedString& a_id) const;
+        _NODISCARD const Animation::AnimPack* GetPackageFromScene(const Animation::Scene* a_scene) const;
+        _NODISCARD const Animation::Scene* GetSceneById(const RE::BSFixedString& a_id) const;
         void FilterSceneIds(std::vector<RE::BSFixedString>& a_ids) const;
-        _NODISCARD std::vector<const Scene*> ResolveSceneIds(const std::vector<RE::BSFixedString>& a_ids, std::vector<RE::BSFixedString>& a_missing) const;
-        _NODISCARD const Scene* GetSceneByName(const RE::BSFixedString& a_id) const;
+        _NODISCARD std::vector<const Animation::Scene*> ResolveSceneIds(const std::vector<RE::BSFixedString>& a_ids, std::vector<RE::BSFixedString>& a_missing) const;
+        _NODISCARD const Animation::Scene* GetSceneByName(const RE::BSFixedString& a_id) const;
+        _NODISCARD const Animation::Stage* GetStageById(const RE::BSFixedString& a_id) const;
         _NODISCARD size_t GetSceneCount() const;
-        bool ReadScene(const RE::BSFixedString& a_id, const std::function<void(const Scene*)>& a_func) const;
-        void ReadScene(const Scene* a_scene, const std::function<void(const Scene*)>& a_func) const;
+        bool ReadScene(const RE::BSFixedString& a_id, const std::function<void(const Animation::Scene*)>& a_func) const;
+        void ReadScene(const Animation::Scene* a_scene, const std::function<void(const Animation::Scene*)>& a_func) const;
 
-        bool EditScene(const RE::BSFixedString& a_id, const std::function<void(Scene*)>& a_func);
+        bool EditScene(const RE::BSFixedString& a_id, const std::function<void(Animation::Scene*)>& a_func);
         // nullopt means the ID was absent; false means the callback made no change.
-        std::optional<bool> EditSceneIfChanged(const RE::BSFixedString& a_id, const std::function<bool(Scene*)>& a_func);
-        bool EditSceneIfChanged(const Registry::Scene* a_scene, const std::function<bool(Scene*)>& a_func);
-        void EditScene(const Registry::Scene* a_scene, const std::function<void(Scene*)>& a_func);
-        bool ForEachPackage(std::function<bool(const AnimPackage*)> a_visitor) const;
-        bool ForEachScene(std::function<bool(const Scene*)> a_visitor) const;
+        std::optional<bool> EditSceneIfChanged(const RE::BSFixedString& a_id, const std::function<bool(Animation::Scene*)>& a_func);
+        bool EditSceneIfChanged(const Registry::Animation::Scene* a_scene, const std::function<bool(Animation::Scene*)>& a_func);
+        void EditScene(const Registry::Animation::Scene* a_scene, const std::function<void(Animation::Scene*)>& a_func);
+        bool ForEachPackage(std::function<bool(const Animation::AnimPack*)> a_visitor) const;
+        bool ForEachScene(std::function<bool(const Animation::Scene*)> a_visitor) const;
 
       public:
         std::vector<RE::BSFixedString> GetAllVoiceIds(RaceKey a_race) const;
@@ -165,17 +166,17 @@ namespace Registry
         bool SaveVoices() const;
 
       private:
-        bool EditSceneIfChangedLocked(const Scene* a_scene, const std::function<bool(Scene*)>& a_func);
+        bool EditSceneIfChangedLocked(const Animation::Scene* a_scene, const std::function<bool(Animation::Scene*)>& a_func);
         mutable std::shared_mutex _mScenes{};
         mutable std::mutex _sceneSaveMutex;
-        using SceneCountIndex = std::array<std::vector<const Scene*>, ActorFragment::MAX_ACTOR_COUNT + 1>;
+        using SceneCountIndex = std::array<std::vector<const Animation::Scene*>, ActorFragment::MAX_ACTOR_COUNT + 1>;
         std::optional<SceneCountIndex> scenesByActorCount;
-        using SceneNameIndex = std::unordered_map<RE::BSFixedString, const Scene*, std::hash<std::string_view>>;
+        using SceneNameIndex = std::unordered_map<RE::BSFixedString, const Animation::Scene*, std::hash<std::string_view>>;
         std::optional<SceneNameIndex> scenesByName;
-        std::vector<std::unique_ptr<AnimPackage>> packages;
-        std::map<RE::BSFixedString, Scene*, FixedStringCompare> sceneMap;             // SceneId -> Scene
-        std::unordered_map<const Scene*, const AnimPackage*> scenePackages;
-        std::unordered_map<ActorFragment::FragmentHash, std::vector<Scene*>> scenes;  // Hashes -> Scenes
+        std::vector<std::unique_ptr<Animation::AnimPack>> packages;
+        std::map<RE::BSFixedString, Animation::Scene*, FixedStringCompare> sceneMap;             // SceneId -> Scene
+        std::unordered_map<const Animation::Scene*, const Animation::AnimPack*> scenePackages;
+        std::unordered_map<ActorFragment::FragmentHash, std::vector<Animation::Scene*>> scenes;  // Hashes -> Scenes
 
         mutable std::shared_mutex _mVoice{};
         std::map<RE::BSFixedString, Voice, FixedStringCompare> voices{};
@@ -189,9 +190,9 @@ namespace Registry
         std::vector<FxConfig> fxList;
 
         mutable std::shared_mutex _mFurniture{};
-        FurnitureDetails offsetDefaultBedroll{ FurnitureType::BedRoll, Coordinate(std::vector{ 0.0f, 0.0f, 7.5f, glm::radians(180.0f) }) };
-        FurnitureDetails offsetDefaultBedsingle{ FurnitureType::BedSingle, Coordinate(std::vector{ 0.0f, -31.0f, 42.5f, 0.0f }) };
-        FurnitureDetails offsetDefaultBeddouble{ FurnitureType::BedDouble, Coordinate(std::vector{ 0.0f, -31.0f, 42.5f, 0.0f }) };
+        FurnitureDetails offsetDefaultBedroll{ FurnitureType::BedRoll, Coordinate(0.0f, 0.0f, 7.5f, glm::radians(180.0f)) };
+        FurnitureDetails offsetDefaultBedsingle{ FurnitureType::BedSingle, Coordinate(0.0f, -31.0f, 42.5f, 0.0f) };
+        FurnitureDetails offsetDefaultBeddouble{ FurnitureType::BedDouble, Coordinate(0.0f, -31.0f, 42.5f, 0.0f) };
         std::map<RE::BSFixedString, std::unique_ptr<FurnitureDetails>, FixedStringCompare> furnitures;
     };
 }

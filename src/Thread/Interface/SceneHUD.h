@@ -81,7 +81,10 @@ namespace Thread::Interface
             RE::BSTEventSource<RE::InputEvent*>* a_eventSource) override;
         [[nodiscard]] bool CanAdjustSpeed() const;
         [[nodiscard]] bool IsSceneSelectKey(std::uint32_t a_key, RE::InputEvent* a_events) const;
-        void Render();
+        static void __stdcall PassiveHUDCallback();
+
+        std::unique_ptr<SKSEMenuFramework::Model::HudElement> _passiveHUD;
+        void Render(bool a_passive = false);
 
         RE::TESQuest* _linkedThread{};
         Script::ObjectPtr _threadScript{};

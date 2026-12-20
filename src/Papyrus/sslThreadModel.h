@@ -1,7 +1,5 @@
 #pragma once
 
-#include "Registry/Define/Animation.h"
-
 namespace Papyrus::ThreadModel
 {
     enum FurniStatus
@@ -120,6 +118,7 @@ namespace Papyrus::ThreadModel
     bool OpenExternalSceneSelectImpl(QUESTARGS);
     bool IsExternalSceneSelectCurrentImpl(QUESTARGS, int a_ticket);
     bool CloseExternalSceneSelectImpl(QUESTARGS, int a_ticket);
+    bool OpenSceneSelectorVRImpl(QUESTARGS);
 
     void UpdateMenuTimerDisplay(QUESTARGS, float a_duration, float a_time);
     void OnStageChangedUpdateHUD(QUESTARGS);
@@ -194,6 +193,7 @@ namespace Papyrus::ThreadModel
         REGISTERFUNC(OpenExternalSceneSelectImpl, "sslThreadModel", false);
         REGISTERFUNC(IsExternalSceneSelectCurrentImpl, "sslThreadModel", false);
         REGISTERFUNC(CloseExternalSceneSelectImpl, "sslThreadModel", false);
+        REGISTERFUNC(OpenSceneSelectorVRImpl, "sslThreadModel", false);
 
         REGISTERFUNC(UpdateMenuTimerDisplay, "sslThreadModel", true);
         REGISTERFUNC(OnStageChangedUpdateHUD, "sslThreadModel", true);

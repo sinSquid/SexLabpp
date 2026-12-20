@@ -40,7 +40,7 @@ code = r'''
 #include <mutex>
 #include <numbers>
 #include <optional>
-#include <optional>
+#include <ranges>
 #include <shared_mutex>
 #include <set>
 #include <sstream>
@@ -55,72 +55,22 @@ code = r'''
 #include <utility>
 #include <vector>
 using namespace std;
-namespace grid {
-struct Settings { static inline float fFurnitureSquare, fFurnitureSquareStepSize; };
-namespace glm {
-struct vec4 { float x,y,z=0,w=0; };
-float distance(vec4 a,vec4 b) { return hypot(a.x-b.x,a.y-b.y); }
-}
-using Point=glm::vec4;
-auto sample(float radiusArg, float stepArg, Point raycastStart, bool blocked=false) {
-    Settings::fFurnitureSquare = radiusArg;
-    Settings::fFurnitureSquareStepSize = stepArg;
-''' + between(furniture,'        float radius =','        std::vector<FurnitureOffset> ret') + r'''
-    vector<pair<float,float>> points;
-    const auto raycastTarget=raycastStart;
-    const auto castRay=[&](Point p,Point){points.emplace_back(p.x,p.y);return !blocked;};
-    const auto clear=[&]() {
-''' + between(furniture,'            bool sampled =','        if (!a_center)') + r'''
-    const bool accepted=clear();
-    assert(!points.empty() && accepted==!blocked);
-    return points;
-}
-void test() {
-    Point center{517.5f,-970.25f};
-    vector<pair<float,float>> old;
-    for(float x=center.x-32;x<=center.x+32;x+=8)
-        for(float y=center.y-32;y<=center.y+32;y+=8)
-            if(hypot(x-center.x,y-center.y)<=32) old.emplace_back(x,y);
-    assert(sample(32,8,center)==old && old.size()==49);
-    for(float bad:{0.f,-8.f,1.e-20f,numeric_limits<float>::quiet_NaN(),numeric_limits<float>::infinity()})
-        assert(sample(32,bad,center)==old);
-    for(float step:{64.f,80.f})
-        for(bool blocked:{false,true})
-            assert((sample(32,step,center,blocked)==vector<pair<float,float>>{{center.x,center.y}}));
-    assert(sample(-1,8,center)==old);
-    assert(sample(0,8,center).size()==1);
-    assert(sample(32,8,{1.e12f,1.e12f}).size()<=81);
-''' + between(furniture,'        const auto tilt =','        if (tilt(') + r'''
-    assert(tilt(-.4f)==tilt(.4f));
-    assert(abs(tilt(2*std::numbers::pi_v<float>-.4f)-.4f)<1.e-5f);
-} }
 namespace nearest_furniture {
 struct Coordinate {
     float x;
     Coordinate ApplyReturn(Coordinate reference) const {return {x+reference.x};}
     float GetDistance(Coordinate center) const {return std::abs(center.x-x);}
 };
-struct FurnitureType {int value; auto operator<=>(const FurnitureType&)const=default;};
+struct FurnitureType {int value; auto operator<=>(const FurnitureType&) const=default;};
 struct FurnitureOffset {FurnitureType type; Coordinate offset;};
-auto pick(const vector<FurnitureOffset>& data,const Coordinate* a_center, auto isClear) {
-    vector<FurnitureOffset> ret;
-    Coordinate referenceCoordinates{100};
-    struct Filter {bool any(int type) const {return type!=0;}} a_filter;
-''' + between(furniture,'        if (!a_center) {','}  // namespace Registry') + r'''
+''' + function(furniture,'std::vector<FurnitureOffset> SelectClosestPerType(') + r'''
 void test() {
-    Coordinate center{100};
-    vector<FurnitureOffset> data{{{1},{9}},{{2},{2}},{{1},{1}},{{1},{-1}},{{0},{0}}};
-    vector<float> visited;
-    auto clear=[&](Coordinate w) {visited.push_back(w.x);return w.x!=101;};
-    auto nearest=pick(data,&center,clear);
-    assert((visited==vector<float>{101,99,102}));
-    assert(nearest.size()==2 && nearest[0].offset.x==-1 && nearest[1].offset.x==2);
-    visited.clear();
-    auto all=pick(data,nullptr,clear);
-    assert((visited==vector<float>{109,102,101,99}) && all.size()==3);
-    auto tied=pick(data,&center,[](Coordinate){return true;});
-    assert(tied[0].offset.x==1);
-    assert(pick(data,&center,[](Coordinate){return false;}).empty());
+    const vector<FurnitureOffset> clear{{{1},{9}},{{2},{2}},{{1},{1}},{{1},{-1}}};
+    auto nearest=SelectClosestPerType(clear,{100},{100});
+    assert(nearest.size()==2 && nearest[0].offset.x==1 && nearest[1].offset.x==2);
+    nearest=SelectClosestPerType(clear,{100},{107});
+    assert(nearest.size()==2 && nearest[0].offset.x==9 && nearest[1].offset.x==2);
+    assert(SelectClosestPerType({},{100},{100}).empty());
 }
 }
 namespace graph_test {
@@ -142,12 +92,12 @@ void load(const string& records, const vector<Stage>& stages) {
     }
     istringstream a_stream(out.str()); uint64_t stage_count=stages.size(); string id="scene";
     map<const Stage*,vector<const Stage*>> graph;
-''' + between(read('src/Registry/Define/Animation.cpp'),'        const auto compareIds','        for (size_t i = 0; i < stage_count;') + r'''
+''' + between(read('src/Registry/Animation/Legacy/Animation.cpp'),'        const auto compareIds','        for (size_t i = 0; i < stage_count;') + r'''
     for (const auto& entry : stages) {
         const auto* stage = &entry;
-''' + between(read('src/Registry/Define/Animation.cpp'),"            if (stage->id.front()", '            tags.AddTag(stage->tags)').replace('stage.get()', 'stage') + r'''
+''' + between(read('src/Registry/Animation/Legacy/Animation.cpp'),"            if (stage->id.front()", '            tags.AddTag(stage->tags)').replace('stage.get()', 'stage') + r'''
     }
-''' + between(read('src/Registry/Define/Animation.cpp'),'        uint64_t graph_vertices;', '        // --- Misc') + r'''
+''' + between(read('src/Registry/Animation/Legacy/Animation.cpp'),'        uint64_t graph_vertices;', '        // --- Misc') + r'''
     assert(graph.size()==stage_count);
 }
 void test() {
@@ -206,7 +156,12 @@ struct EnabledFlag {
     operator bool()const{assert(insideLock);return value;}
     EnabledFlag& operator=(bool v){assert(insideLock);value=v;return *this;}
 };
-struct Scene{Transform furnitureOffset;EnabledFlag enabled;};
+struct Scene{
+    Transform furnitureOffset;EnabledFlag enabled;
+    const Transform& GetFurnitureOffset() const {return furnitureOffset;}
+    bool IsEnabled() const {return enabled;}
+    void SetEnabled(bool value) {enabled=value;}
+};
 namespace Registry {
 struct Library {Scene scene; shared_mutex m; static Library* GetSingleton(){static Library l;return &l;}
 template<typename F>bool ReadScene(const string& id,F cb){
@@ -247,23 +202,36 @@ struct VM {int errors=0;void TraceStack(const char*,int){++errors;}};
 #define STATICARGS VM* a_vm,int a_stackID,RE::StaticFunctionTag*
 namespace logger {void info(auto&&...){} void warn(auto&&...){}}
 namespace Registry {
-struct AnimPackage {string GetName()const{return "pack";}string GetHash()const{return "hash";}};
 struct ActorFragment {static int MakeFragmentList(const auto&,const auto&){return 1;}};
 struct TagDetails {string tag;};
 thread_local bool reading=false;
 struct Scene {
     string name,id; vector<string> tags{"tag"}; bool HasCreatures()const{return false;}
-    string GetPackageHash()const{return "hash";}
+    const string& GetName() const {return name;}
+    const string& GetId() const {return id;}
     bool IsCompatibleTags(const TagDetails& d)const {
         assert(reading);
         return d.tag.empty() || find(tags.begin(),tags.end(),d.tag)!=tags.end();
     }
     bool HasAssignment(int)const {assert(!reading);return true;}
 };
+namespace Animation {
+using Scene = ::queries::Registry::Scene;
+struct AnimPack {
+    struct Entry { Scene* ptr; Scene* get() const {return ptr;} Scene* operator->() const {return ptr;} };
+    vector<Entry> scenes;
+    string GetName() const {return "pack";}
+    const auto& GetScenes() const {return scenes;}
+};
+}
 struct Library {
     static Library* GetSingleton(){static Library lib;return &lib;}
     shared_mutex m; vector<Scene> scenes{{"Z","z"},{"A","a"}};
-    void ForEachPackage(auto cb){AnimPackage p;cb(&p);}
+    void ForEachPackage(auto cb){
+        shared_lock lock{m};
+        Animation::AnimPack p{{{&scenes[0]},{&scenes[1]}}};
+        reading=true;cb(&p);reading=false;
+    }
     void ForEachScene(auto cb){shared_lock lock{m};reading=true;for(auto& s:scenes)if(cb(&s))break;reading=false;}
     bool ReadScene(const string& id,auto cb){shared_lock lock{m};
         for(auto& s:scenes)if(s.id==id){reading=true;cb(&s);reading=false;return true;}return false;}
@@ -294,16 +262,18 @@ namespace RE {struct StaticFunctionTag{}; using BSFixedString=string;}
 struct VM{void TraceStack(const char*,int){}};
 struct TagData {
     vector<string> _annotations;
+    struct Bits { void set(int){} void reset(int){} } _annoBasetags;
     const auto& GetAnnotations()const{return _annotations;}
-    bool HasTag(const string& tag)const{return tag=="Stock";}
+    bool HasTag(const string& tag)const{return tag=="Stock" || HasAnnotation(tag);}
     bool HasAnnotation(const string&) const;
-    void AddAnnotation(string);
-    void RemoveAnnotation(const string&);
+    bool AddAnnotation(string);
+    bool RemoveAnnotation(const string&);
 };
+const map<string,int> TagTable{{"Stock",1}};
 ''' + ''.join(function(read('src/Registry/Define/Tags.cpp'), signature) for signature in (
-    'bool TagData::HasAnnotation(', 'void TagData::AddAnnotation(', 'void TagData::RemoveAnnotation(')) + r'''
+    'bool TagData::HasAnnotation(', 'bool TagData::AddAnnotation(', 'bool TagData::RemoveAnnotation(')) + r'''
 namespace Registry {
-struct Scene{TagData tags;};
+struct Scene{TagData tags; TagData& GetTags(){return tags;}};
 struct Library{
     mutex m; Scene scene;
     static Library* GetSingleton(){static Library lib;return &lib;}
@@ -421,7 +391,7 @@ void test(){
     assert((OrderVoiceSlots(nullptr,{"Zulu","old","Zulu",""},{"","Alpha","Zulu","Alpha"})==vector<string>{"Zulu","Alpha"}));
     assert(OrderVoiceSlots(nullptr,{"Zulu"},{""}).empty());
 }}
-int main(){hud_sample::test();nearest_furniture::test();annotations::test();voices::test();grid::test();graph_test::test();ranking::test();offsets::test();queries::test();}
+int main(){hud_sample::test();nearest_furniture::test();annotations::test();voices::test();graph_test::test();ranking::test();offsets::test();queries::test();}
 '''
 
 thread = read('src/Thread/Thread.cpp')
@@ -440,4 +410,4 @@ with tempfile.TemporaryDirectory(prefix='sexlab-scene-query-tests-') as temp:
         args = ['-std=c++23','-pthread','-o',str(exe)]
     subprocess.run([compiler,*args,str(source)],cwd=temp,check=True)
     subprocess.run([str(exe)],cwd=temp,check=True,timeout=15)
-print('PASS: furniture samples and tilt, graph loading, partner ranking, concurrent offsets/tags, proxy limits')
+print('PASS: nearest valid furniture per type, graph loading, partner ranking, concurrent offsets/tags, proxy limits')

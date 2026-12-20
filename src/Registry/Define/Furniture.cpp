@@ -3,7 +3,7 @@
 #include <numbers>
 
 #include "Registry/Util/RayCast.h"
-#include "Registry/Util/RayCast/ObjectBound.h"
+#include "Util/StringUtil.h"
 
 namespace Registry
 {
@@ -69,8 +69,25 @@ namespace Registry
 
     FurnitureType FurnitureType::GetBedType(const RE::TESObjectREFR* a_reference)
     {
+        if (!a_reference) {
+            return FurnitureType::None;
+        }
+        const auto base = a_reference->GetBaseObject();
+        const auto furn = base ? base->As<RE::TESFurniture>() : nullptr;
+        if (furn && ((furn->GetFormFlags() & RE::TESFurniture::RecordFlags::kIsMarker) != 0 ||
+                        furn->furnFlags.any(RE::TESFurniture::ActiveMarker::kDisablesActivation))) {
+            return FurnitureType::None;
+        }
         if (a_reference->HasKeyword(GameForms::FurnitureBedRoll)) {
             return FurnitureType::BedRoll;
+        }
+        if (!furn || !furn->furnFlags.any(RE::TESFurniture::ActiveMarker::kCanSleep)) {
+            return FurnitureType::None;
+        }
+        const auto modelStr = furn->GetModel();
+        const auto model = modelStr ? Util::CastLower(std::string{ modelStr }) : std::string{};
+        if (model.find("coffin") != std::string::npos || model.find("sarcophagus") != std::string::npos) {
+            return FurnitureType::None;
         }
         const auto root = a_reference->Get3D();
         const auto extra = root ? root->GetExtraData("FRN") : nullptr;
@@ -89,7 +106,7 @@ namespace Registry
         case 0:
             return FurnitureType::None;
         case 1:
-            return FurnitureType::BedSingle;
+            return model.find("bedroll") != std::string::npos ? FurnitureType::BedRoll : FurnitureType::BedSingle;
         default:
             return FurnitureType::BedDouble;
         }
@@ -150,128 +167,130 @@ namespace Registry
         }
     }
 
-    std::vector<FurnitureOffset> FurnitureDetails::GetCoordinatesInBound(RE::TESObjectREFR* a_ref, REX::EnumSet<FurnitureType::Value> a_filter) const
+    namespace
     {
-        return FindCoordinatesInBound(a_ref, a_filter, nullptr);
-    }
-
-    std::vector<FurnitureOffset> FurnitureDetails::GetClosestCoordinatesInBound(RE::TESObjectREFR* a_ref, REX::EnumSet<FurnitureType::Value> a_filter, RE::TESObjectREFR* a_center) const
-    {
-        const Coordinate center{ a_center };
-        return FindCoordinatesInBound(a_ref, a_filter, &center);
-    }
-
-    std::vector<FurnitureOffset> FurnitureDetails::FindCoordinatesInBound(RE::TESObjectREFR* a_ref, REX::EnumSet<FurnitureType::Value> a_filter, const Coordinate* a_center) const
-    {
-        const auto tilt = [](float angle) { return std::abs(std::remainder(angle, 2.0f * std::numbers::pi_v<float>)); };
-        if (tilt(a_ref->GetAngleX()) > Settings::fFurnitureTiltTolerance || tilt(a_ref->GetAngleY()) > Settings::fFurnitureTiltTolerance) {
-            logger::error("GetCoordinatesInBound: Reference {} is tilted too much. X: {}, Y: {}", a_ref->GetFormID(), a_ref->GetAngleX(), a_ref->GetAngleY());
-            return {};
-        }
-        const auto niObj = a_ref->Get3D();
-        const auto niNode = niObj ? niObj->AsNode() : nullptr;
-        if (!niNode) {
-            logger::error("GetCoordinatesInBound: No 3D object found for reference {}", a_ref->GetFormID());
-            return {};
-        }
-        const auto bBox = ObjectBound::MakeBoundingBox(niNode);
-        if (!bBox) {
-            logger::error("GetCoordinatesInBound: No bounding box found for reference {}", a_ref->GetFormID());
-            return {};
-        }
-        const Coordinate referenceCoordinates{ a_ref };
-        std::vector<RE::NiAVObject*> hitList{ niObj };
-        const auto castRay = [&](glm::vec4 start, const glm::vec4& end) {
-            do {
-                auto res = Raycast::hkpCastRay(start, end, hitList);
-                if (!res.hit) {
-                    return true;
-                }
-                auto hitRef = res.hitObject ? res.hitObject->GetUserData() : nullptr;
-                auto base = hitRef ? hitRef->GetBaseObject() : nullptr;
-                if (!base || base->Is(RE::FormType::Static, RE::FormType::MovableStatic, RE::FormType::Furniture, RE::FormType::Door)) {
-                    break;
-                }
-                const auto hitRefNi = hitRef->Get3D();
-                if (!hitRefNi) {
-                    logger::error("GetCoordinatesInBound: No 3D object found for reference {}", hitRef->GetFormID());
-                    break;
-                }
-                hitList.push_back(res.hitObject);
-                start = res.hitPos;
-            } while (true);
-            return false;
-        };
-        float radius = Settings::fFurnitureSquare;
-        float step = Settings::fFurnitureSquareStepSize;
-        // Limit the two-dimensional ray grid before converting the configured ratio to an integer.
-        constexpr unsigned maxSamplesPerAxis = 64;
-        if (!std::isfinite(radius) || radius < 0 || !std::isfinite(step) || step <= 0 ||
-            2.0 * radius / step >= maxSamplesPerAxis) {
-            radius = 32.0f;
-            step = 8.0f;
-        }
-        const auto samples = static_cast<unsigned>(2.0 * radius / step) + 1;
-        std::vector<FurnitureOffset> ret{};
-        const auto isClear = [&](const Coordinate& offsetLocation) {
-            auto raycastTarget = offsetLocation.AsVec4(0.0f), raycastStart = offsetLocation.AsVec4(0.0f);
-            raycastTarget.z += Settings::fFurnitureSquareHeight;
-            raycastStart.z += Settings::fFurnitureSquareFloorSkip;
-            // check the place surrounding the center to see if there is anything occupying it (walls, furniture, etc)
-            bool sampled = false;
-            for (unsigned ix = 0; ix < samples; ++ix) {
-                const float x = raycastStart.x + static_cast<float>(static_cast<double>(ix) * step - radius);
-                for (unsigned iy = 0; iy < samples; ++iy) {
-                    const float y = raycastStart.y + static_cast<float>(static_cast<double>(iy) * step - radius);
-                    glm::vec4 point(x, y, raycastStart.z, 0.0f);
-                    if (glm::distance(point, raycastStart) > radius)
-                        continue;
-                    sampled = true;
-                    if (!castRay(point, raycastTarget))
-                        return false;
-                }
+        std::vector<FurnitureOffset> SelectClosestPerType(const std::vector<FurnitureOffset>& a_offsets, const Coordinate& a_refCoord, const Coordinate& a_center)
+        {
+            std::map<FurnitureType, std::vector<Coordinate>> byType{};
+            for (const auto& [type, coordinates] : a_offsets) {
+                byType[type].push_back(coordinates);
             }
-            return sampled || castRay(raycastStart, raycastTarget);
-        };
-        if (!a_center) {
-            for (const auto& entry : data) {
-                if (a_filter.any(entry.type.value) && isClear(entry.offset.ApplyReturn(referenceCoordinates)))
-                    ret.push_back(entry);
+            std::vector<FurnitureOffset> ret{};
+            ret.reserve(byType.size());
+            for (const auto& [type, coordinates] : byType) {
+                const auto min = std::ranges::min_element(coordinates, [&](const Coordinate& a, const Coordinate& b) {
+                    return a.ApplyReturn(a_refCoord).GetDistance(a_center) < b.ApplyReturn(a_refCoord).GetDistance(a_center);
+                });
+                if (min != coordinates.end()) {
+                    ret.emplace_back(type, *min);
+                }
             }
             return ret;
         }
+    }
 
-        struct Candidate
-        {
-            const FurnitureOffset* entry;
-            Coordinate world;
-            float distance;
-        };
-        std::map<FurnitureType, std::vector<Candidate>> groups;
-        for (const auto& entry : data) {
-            if (a_filter.any(entry.type.value)) {
-                const auto world = entry.offset.ApplyReturn(referenceCoordinates);
-                groups[entry.type].push_back({ &entry, world, world.GetDistance(*a_center) });
-            }
+    std::vector<FurnitureOffset> FurnitureDetails::GetCoordinatesInBound(RE::TESObjectREFR* a_ref, REX::EnumSet<FurnitureType::Value> a_filter, std::span<const RE::TESObjectREFR* const> a_ignoredRefs) const
+    {
+        if (!a_ref) {
+            return {};
         }
-        for (auto& [type, group] : groups) {
-            // NaN distances do not form a sorting order. Keep the original first-minimum
-            // comparison in that case; ordinary finite offsets take the early exit.
-            const bool ordered = std::ranges::none_of(group, [](const Candidate& c) { return std::isnan(c.distance); });
-            if (ordered)
-                std::ranges::stable_sort(group, {}, &Candidate::distance);
-            const Candidate* nearest = nullptr;
-            for (const auto& candidate : group) {
-                if ((!nearest || candidate.distance < nearest->distance) && isClear(candidate.world)) {
-                    nearest = &candidate;
-                    if (ordered)
-                        break;
+        constexpr float fullRotation = 2.0f * std::numbers::pi_v<float>;
+        const float maxTilt = glm::radians(Settings::fFurnitureTiltTolerance);
+        const float tiltX = std::abs(std::remainder(a_ref->GetAngleX(), fullRotation));
+        const float tiltY = std::abs(std::remainder(a_ref->GetAngleY(), fullRotation));
+        if (tiltX > maxTilt || tiltY > maxTilt) {
+            logger::warn("GetCoordinatesInBound: Reference {:X} is tilted too much. X: {:.1f}deg, Y: {:.1f}deg",
+                a_ref->GetFormID(), glm::degrees(tiltX), glm::degrees(tiltY));
+            return {};
+        }
+        if (!a_ref->Get3D()) {
+            logger::warn("GetCoordinatesInBound: No 3D object found for reference {:X}", a_ref->GetFormID());
+            return {};
+        }
+
+        const Coordinate referenceCoordinates{ a_ref };
+        auto* cell = a_ref->GetParentCell();
+        std::vector<const RE::TESObjectREFR*> refFilter(a_ignoredRefs.begin(), a_ignoredRefs.end());
+        refFilter.push_back(a_ref);
+
+        const auto castRay = [&](const glm::vec4& start, const glm::vec4& end) {
+            return !Raycast::hkpCastRayThrough(start, end, refFilter, cell, 8, [](const RE::TESObjectREFR* a_hitRef) {
+                const auto base = a_hitRef ? a_hitRef->GetBaseObject() : nullptr;
+                return base && !base->Is(RE::FormType::Static, RE::FormType::MovableStatic, RE::FormType::Furniture, RE::FormType::Door);
+            }).hit;
+        };
+
+        std::vector<FurnitureOffset> ret{};
+        const float floorSkip = std::max(Settings::fFurnitureSquareFloorSkip, 4.0f);
+        for (const auto& it : data) {
+            const auto& [type, offset] = it;
+            if (!a_filter.any(type.value)) {
+                continue;
+            }
+
+            float radius = std::min(Settings::fFurnitureSquare, 16.0f);
+            float height = std::min(Settings::fFurnitureSquareHeight, 108.0f);
+            if (type.IsBed()) {
+                radius = std::min(Settings::fFurnitureSquare, 20.0f);
+                height = std::min(Settings::fFurnitureSquareHeight, 84.0f);
+            } else if (type.Is(FurnitureType::Wall) || type.Is(FurnitureType::Railing)) {
+                radius = std::min(Settings::fFurnitureSquare, 12.0f);
+            }
+
+            if (height <= floorSkip) {
+                ret.push_back(it);
+                continue;
+            }
+
+            const auto offsetLocation = offset.ApplyReturn(referenceCoordinates);
+            const auto basePos = offsetLocation.AsVec4(0.0f);
+            const glm::vec4 lowOffset{ 0.0f, 0.0f, floorSkip, 0.0f };
+            const glm::vec4 highOffset{ 0.0f, 0.0f, height, 0.0f };
+
+            if (!castRay(basePos + lowOffset, basePos + highOffset)) {
+                continue;
+            }
+            if (radius > 0.0f) {
+                const float cosAngle = std::cos(-offsetLocation.rotation);
+                const float sinAngle = std::sin(-offsetLocation.rotation);
+                const glm::vec4 right{ cosAngle * radius, sinAngle * radius, 0.0f, 0.0f };
+                const glm::vec4 forward{ -sinAngle * radius, cosAngle * radius, 0.0f, 0.0f };
+                const glm::vec4 midOffset{ 0.0f, 0.0f, (floorSkip + height) * 0.5f, 0.0f };
+
+                const std::array<std::pair<glm::vec4, glm::vec4>, 6> rays{ {
+                    { basePos + right + lowOffset, basePos + right + highOffset },
+                    { basePos - right + lowOffset, basePos - right + highOffset },
+                    { basePos + forward + lowOffset, basePos + forward + highOffset },
+                    { basePos - forward + lowOffset, basePos - forward + highOffset },
+                    { basePos - right + midOffset, basePos + right + midOffset },
+                    { basePos - forward + midOffset, basePos + forward + midOffset },
+                } };
+
+                if (!std::ranges::all_of(rays, [&](const auto& ray) { return castRay(ray.first, ray.second); })) {
+                    continue;
                 }
             }
-            if (nearest)
-                ret.push_back(*nearest->entry);
+            ret.push_back(it);
         }
         return ret;
+    }
+
+    std::vector<FurnitureOffset> FurnitureDetails::GetClosestCoordinatesInBound(RE::TESObjectREFR* a_ref, REX::EnumSet<FurnitureType::Value> a_filter, RE::TESObjectREFR* a_center, std::span<const RE::TESObjectREFR* const> a_ignoredRefs) const
+    {
+        if (!a_ref || !a_center) {
+            return {};
+        }
+        const auto valids = GetCoordinatesInBound(a_ref, a_filter, a_ignoredRefs);
+        return SelectClosestPerType(valids, Coordinate(a_ref), Coordinate(a_center));
+    }
+
+    std::vector<FurnitureOffset> FurnitureDetails::GetClosestCoordinates(RE::TESObjectREFR* a_ref, REX::EnumSet<FurnitureType::Value> a_filter, RE::TESObjectREFR* a_center) const
+    {
+        if (!a_ref || !a_center) {
+            return {};
+        }
+        const auto matching = data | std::views::filter([&](const FurnitureOffset& it) { return a_filter.any(it.type.value); }) | std::ranges::to<std::vector>();
+        return SelectClosestPerType(matching, Coordinate(a_ref), Coordinate(a_center));
     }
 
 }  // namespace Registry

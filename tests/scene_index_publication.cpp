@@ -9,8 +9,16 @@
 namespace
 {
     int allocationsBeforeFailure = -1;
-    struct Scene { int id; };
-    struct Package { std::vector<std::unique_ptr<Scene>> scenes; };
+    struct Scene
+    {
+        int id;
+        int GetId() const { return id; }
+    };
+    struct Package
+    {
+        std::vector<std::unique_ptr<Scene>> scenes;
+        const auto& GetScenes() const { return scenes; }
+    };
 
     void check(bool value)
     {

@@ -35,7 +35,7 @@ namespace Thread::Interface
             return;
 
         const auto* center = instance->GetCenterRef();
-        _hasFurnitureCenter = center && !center->IsPlayerRef();
+        _hasFurnitureCenter = !instance->GetFurnitureType().IsNone() || (center && !center->IsPlayerRef());
         _adjustStageOnly = instance->GetThreadProperty<bool>("VarUI_AdjustStage");
         RefreshTargets(a_hud);
         RefreshStageOffsets(a_hud);
@@ -83,7 +83,7 @@ namespace Thread::Interface
         });
     }
 
-    void OffsetAdjustPanel::RefreshValues(TargetItem& a_target, const Registry::Scene* scene, const Registry::Stage* stage,
+    void OffsetAdjustPanel::RefreshValues(TargetItem& a_target, const Registry::Animation::Scene* scene, const Registry::Animation::Stage* stage,
         const std::vector<RE::Actor*>& actors, bool remap, bool newSetup)
     {
         std::size_t positionIndex = a_target.positionIndex;
@@ -110,9 +110,9 @@ namespace Thread::Interface
             a_target.positionIndex = positionIndex;
         }
 
-        if (!a_target.isCenter && a_target.positionIndex >= stage->positions.size())
+        if (!a_target.isCenter && a_target.positionIndex >= stage->GetPositions().size())
             return;
-        const auto& offset = a_target.isCenter ? scene->furnitureOffset.GetOffset() : stage->positions[a_target.positionIndex].offset.GetOffset();
+        const auto& offset = a_target.isCenter ? scene->GetFurnitureOffset().GetOffset() : stage->GetPositions()[a_target.positionIndex].GetOffset().GetOffset();
         const std::array rawValues{ offset.location.x, offset.location.y, offset.location.z, offset.rotation };
         for (std::size_t axisIndex = 0; axisIndex < kAxisDefinitions.size(); ++axisIndex) {
             auto& state = a_target.axes[axisIndex];
@@ -141,7 +141,7 @@ namespace Thread::Interface
         const std::pair mapping{ instance->GetSetupTicket(), instance->GetInteractionLayout() };
         const bool remap = _actorMapping != mapping;
         const bool newSetup = _actorMapping && _actorMapping->first != mapping.first;
-        Registry::Library::GetSingleton()->ReadScene(scene, [&](const Registry::Scene* current) {
+        Registry::Library::GetSingleton()->ReadScene(scene, [&](const Registry::Animation::Scene* current) {
             for (auto& target : _targets)
                 RefreshValues(target, current, stage, actors, remap, newSetup);
         });

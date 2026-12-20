@@ -101,6 +101,7 @@ namespace Serialization
             Thread::Instance::DiscardPlayerWeaponControl();
             Papyrus::ThreadModel::ActorAlias::ClearAllSceneEquipmentRefreshes();
             Thread::Collision::CollisionHandler::Clear();
+            Thread::Instance::ClearActorsAfterLoad();
             Registry::Statistics::StatisticsData::GetSingleton()->Revert(a_intfc);
             Papyrus::Tracking::GetSingleton()->Revert(a_intfc);
         }

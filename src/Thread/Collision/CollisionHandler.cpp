@@ -1,4 +1,5 @@
 #include "CollisionHandler.h"
+#include "Thread/VRAnimObjects.h"
 
 namespace Thread::Collision
 {
@@ -161,7 +162,7 @@ namespace Thread::Collision
         static void Thunk(T* a_actor, bool a_forceRec)
         {
             original(a_actor, a_forceRec);
-            if (!_hasActors.load(std::memory_order_acquire))
+            if (!_hasActors.load(std::memory_order_acquire) || (REL::Module::IsVR() && a_actor->IsPlayerRef()))
                 return;
             const std::unique_lock lock{ _mutex };
             if (std::ranges::contains(_cache, a_actor->GetFormID())) {
@@ -192,6 +193,7 @@ namespace Thread::Collision
 
     void CollisionHandler::Clear()
     {
+        VRAnimObjects::Reset();
         const std::unique_lock lock{ _mutex };
         for (const auto id : _cache) {
             if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(id))
@@ -284,6 +286,8 @@ namespace Thread::Collision
 
     bool CollisionHandler::ApplyControllerLock(RE::Actor* a_actor)
     {
+        if (REL::Module::IsVR() && a_actor->IsPlayerRef())
+            return false;
         auto* process = a_actor->GetMiddleHighProcess();
         auto* controller = process ? process->charController.get() : nullptr;
         if (!controller)
@@ -345,7 +349,7 @@ namespace Thread::Collision
 
     void CollisionHandler::Hook_ApplyMovementDelta(RE::Actor* a_actor, float a_delta)
     {
-        if (a_actor && _hasActors.load(std::memory_order_acquire)) {
+        if (a_actor && _hasActors.load(std::memory_order_acquire) && !(REL::Module::IsVR() && a_actor->IsPlayerRef())) {
             std::unique_lock lock{ _mutex };
             if (std::ranges::contains(_cache, a_actor->GetFormID()) && ApplyControllerLock(a_actor))
                 return;
@@ -415,8 +419,10 @@ namespace Thread::Collision
             return;
         }
 
-        if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actor))
+        if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actor)) {
+            VRAnimObjects::Clear(actor);
             SetFootIKEnabled(actor, true);
+        }
         RestoreRigidBodyPhysics(a_actor);
         physicsStates.erase(a_actor);
         _hasActors.store(!_cache.empty(), std::memory_order_release);
