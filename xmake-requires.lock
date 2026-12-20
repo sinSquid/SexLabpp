@@ -6,15 +6,15 @@
         ["cmake#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "aec25d154ff4b8438f4288a94488f247706cb509",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
-            version = "4.2.3"
+            version = "4.3.4"
         },
         ["directxmath 2024.02#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "33a3d2592b35c2e02b01b0824a9f017a787ddec1",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "2024.02"
@@ -22,7 +22,7 @@
         ["directxtk 24.2.0#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "33a3d2592b35c2e02b01b0824a9f017a787ddec1",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "24.2.0"
@@ -30,7 +30,7 @@
         ["eigen#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "8917c2f7818847fead2be9b3b6f77d90d97323f3",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "5.0.1"
@@ -38,15 +38,15 @@
         ["glaze#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "aec25d154ff4b8438f4288a94488f247706cb509",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
-            version = "v7.0.2"
+            version = "v7.9.0"
         },
         ["glm#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "aec25d154ff4b8438f4288a94488f247706cb509",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "1.0.3"
@@ -54,23 +54,23 @@
         ["magic_enum#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "aec25d154ff4b8438f4288a94488f247706cb509",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
-            version = "v0.9.7"
+            version = "v0.9.8"
         },
         ["ninja#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "aec25d154ff4b8438f4288a94488f247706cb509",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
-            version = "v1.13.1"
+            version = "v1.13.2"
         },
         ["rapidcsv v8.92#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "33a3d2592b35c2e02b01b0824a9f017a787ddec1",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "v8.92"
@@ -78,15 +78,15 @@
         ["simpleini#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "aec25d154ff4b8438f4288a94488f247706cb509",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
-            version = "v4.25"
+            version = "v4.26"
         },
         ["spdlog v1.16.0#09c8c173"] = {
             repo = {
                 branch = "master",
-                commit = "33a3d2592b35c2e02b01b0824a9f017a787ddec1",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "v1.16.0"
@@ -94,7 +94,7 @@
         ["yaml-cpp#f56260b5"] = {
             repo = {
                 branch = "master",
-                commit = "aec25d154ff4b8438f4288a94488f247706cb509",
+                commit = "aeb077c95fb0a85936fad98c6254739823d1fabe",
                 url = "https://github.com/xmake-io/xmake-repo.git"
             },
             version = "0.8.0"

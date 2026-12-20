@@ -479,6 +479,7 @@ sslBaseAnimation[] function GetSlots(int page = 1, int perpage = 125)
   endIf
   int first = (page - 1) * perpage
   int remaining = PapyrusUtil.ClampInt(Slotted - first, 0, perpage)
+  Alias[] aliases = GetAliases()
   int n = first + remaining
   sslBaseAnimation[] PageSlots = sslUtility.AnimationArray(remaining)
   int i = PageSlots.Length

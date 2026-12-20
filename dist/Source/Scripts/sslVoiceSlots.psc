@@ -462,6 +462,7 @@ sslBaseVoice[] function GetSlots(int page = 1, int perpage = 125)
 	endIf
 	int first = (page - 1) * perpage
 	int remaining = PapyrusUtil.ClampInt(Slotted - first, 0, perpage)
+	Alias[] aliases = GetAliases()
 	int n = first + remaining
 	sslBaseVoice[] PageSlots = sslUtility.VoiceArray(remaining)
 	int i = PageSlots.Length
@@ -475,11 +476,12 @@ endFunction
 
 string[] function GetNormalSlotNames(bool WithRandom = false)
 	string[] Output = Utility.CreateStringArray(GetCount(1) + (WithRandom as int))
+	Alias[] aliases = GetAliases()
 	int n = Output.Length
 	int i = Slotted
 	while i
 		i -= 1
-		sslBaseVoice Voice = GetBySlot(i)
+		sslBaseVoice Voice = aliases[i] as sslBaseVoice
 		if Voice && !Voice.Creature
 			n -= 1
 			Output[n] = Voice.Name
@@ -495,11 +497,16 @@ int function GetCount(int flag = 0) ; 0 = all, 1 = normal, -1 = creatures
 	if flag == 0
 		return Slotted
 	endIf
+	SyncBackend()
+	Alias[] aliases = GetAliases()
 	int count
 	int i = Slotted
 	while i
 		i -= 1
-		count += (GetBySlot(i).Creature == (flag == -1)) as int
+		sslBaseVoice Voice = aliases[i] as sslBaseVoice
+		if Voice
+			count += (Voice.Creature == (flag == -1)) as int
+		endIf
 	endWhile
 	return count
 endFunction
