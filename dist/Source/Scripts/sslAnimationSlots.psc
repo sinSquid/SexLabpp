@@ -70,6 +70,10 @@ int[] Function FindProxyIndices(String[] asProxies, String[] asScenes, int aiLim
 
 Function SyncBackEnd()
   Alias[] aliases = GetAliases()
+  If (!aliases.Length)
+    _proxyid = Utility.CreateStringArray(0)
+    return
+  EndIf
   _proxyid = CreateProxyArray(aliases.Length, GetCrtSpecifier())
   int i = 0
   While (i < _proxyid.Length)
@@ -83,14 +87,20 @@ EndFunction
 
 sslBaseAnimation Function GetSetAnimation(String asScene)
   SyncBackEnd()
+  If (!_proxyid.Length)
+    return none
+  EndIf
   int where = _proxyid.Find(asScene)
   If (where > -1)
     return GetNthAlias(where) as sslBaseAnimation
   EndIf
   ; Randomize to minimize chance of replacing the same index over and over again (without caching)
   int i = Utility.RandomInt(0, _proxyid.Length - 1)
-  _proxyid[i] = asScene
   sslBaseAnimation ret = GetNthAlias(i) as sslBaseAnimation
+  If (!ret)
+    return none
+  EndIf
+  _proxyid[i] = asScene
   ret.Registry = asScene
   return ret
 EndFunction
@@ -237,7 +247,7 @@ int function FindByName(string FindName)
   int i = 0
   While (i < aliases.Length)
     sslBaseAnimation item = aliases[i] as sslBaseAnimation
-    If (item.Name == FindName)
+    If (item && item.Name == FindName)
       return i
     EndIf
     i += 1
@@ -255,42 +265,45 @@ endFunction
 
 sslBaseAnimation[] function GetList(bool[] Valid)
   sslBaseAnimation[] Output
-  if Valid && Valid.Length > 0 && Valid.Find(true) != -1
-    int n = Valid.Find(true)
-    int i = PapyrusUtil.CountBool(Valid, true)
-    ; Trim over 100 to random selection
-    if i > 125
-      int end = Valid.RFind(true) - 1
-      while i > 125
-        int rand = Valid.Find(true, Utility.RandomInt(n, end))
-        if rand != -1 && Valid[rand]
-          Valid[rand] = false
-          i -= 1
-        endIf
-        if i == 126 ; To be sure only 125 stay
-          i = PapyrusUtil.CountBool(Valid, true)
-          n = Valid.Find(true)
-          end = Valid.RFind(true) - 1
-        endIf
-      endWhile
-    endIf
-    ; Get list
-    int allocated = Slotted
-    Output = sslUtility.AnimationArray(i)
-    while n != -1 && i > 0
-      i -= 1
-      sslBaseAnimation tmp = GetBySlot(n)
-      If (tmp)
-        Output[i] = tmp
-        n += 1
-        if n < allocated
-          n = Valid.Find(true, n)
-        else
-          n = -1
-        endIf
-      EndIf
-    endWhile
-  endIf
+  If (!Valid.Length || Valid.Find(true) < 0)
+    return Output
+  EndIf
+  SyncBackEnd()
+  int limit = Slotted
+  If (limit > Valid.Length)
+    limit = Valid.Length
+  EndIf
+  int first = Valid.Find(true)
+  If (first >= limit)
+    return Output
+  EndIf
+  Alias[] aliases = GetAliases()
+  int count = 0
+  int cursor = first
+  While (cursor >= 0 && cursor < limit)
+    If (aliases[cursor] as sslBaseAnimation)
+      count += 1
+    Else
+      Valid[cursor] = false
+    EndIf
+    cursor = Valid.Find(true, cursor + 1)
+  EndWhile
+  first = Valid.Find(true)
+  While (count > 125)
+    int last = Valid.RFind(true, limit - 1)
+    int removed = Valid.Find(true, Utility.RandomInt(first, last))
+    Valid[removed] = false
+    count -= 1
+    If (removed == first)
+      first = Valid.Find(true, first + 1)
+    EndIf
+  EndWhile
+  Output = sslUtility.AnimationArray(count)
+  While (first >= 0 && first < limit && count > 0)
+    count -= 1
+    Output[count] = aliases[first] as sslBaseAnimation
+    first = Valid.Find(true, first + 1)
+  EndWhile
   return Output
 endFunction
 
@@ -327,11 +340,12 @@ int function GetCount(bool IgnoreDisabled = true)
   if !IgnoreDisabled
     return Slotted
   endIf
+  SyncBackEnd()
   int Count
   int i = Slotted
   while i
     i -= 1
-    sslBaseAnimation slot = GetBySlot(i)
+    sslBaseAnimation slot = GetNthAlias(i) as sslBaseAnimation
     if slot && slot.Enabled
       Count += 1
     endIf
@@ -344,6 +358,7 @@ int function FindFirstTagged(string Tags, bool IgnoreDisabled = true, bool Rever
   if Checking.Length == 0
     return -1
   endIf
+  SyncBackEnd()
   int count
   int i = 0
   if !Reverse 
@@ -353,7 +368,7 @@ int function FindFirstTagged(string Tags, bool IgnoreDisabled = true, bool Rever
     if !Reverse 
       i -= 1
     endIf
-    sslBaseAnimation tmp = GetBySlot(i)
+    sslBaseAnimation tmp = GetNthAlias(i) as sslBaseAnimation
     if tmp
       if ((tmp.Enabled || !IgnoreDisabled) && tmp.HasAllTag(Checking))
         return i
@@ -371,11 +386,12 @@ int function CountTagUsage(string Tags, bool IgnoreDisabled = true)
   if Checking.Length == 0
     return 0
   endIf
+  SyncBackEnd()
   int count
   int i = Slotted
   while i
     i -= 1
-    sslBaseAnimation tmp = GetBySlot(i)
+    sslBaseAnimation tmp = GetNthAlias(i) as sslBaseAnimation
     if tmp
       count += ((tmp.Enabled || !IgnoreDisabled) && tmp.HasAllTag(Checking)) as int
     endIf
@@ -384,12 +400,13 @@ int function CountTagUsage(string Tags, bool IgnoreDisabled = true)
 endfunction
 
 string[] function GetAllTags(int ActorCount = -1, bool IgnoreDisabled = true)
+  SyncBackEnd()
   IgnoreDisabled = !IgnoreDisabled
   string[] Output
   int i = Slotted
   while i
     i -= 1
-    sslBaseAnimation tmp = GetBySlot(i)
+    sslBaseAnimation tmp = GetNthAlias(i) as sslBaseAnimation
     if tmp && (IgnoreDisabled || tmp.Enabled) && (ActorCount == -1 || tmp.PositionCount == ActorCount)
       Output = PapyrusUtil.MergeStringArray(Output, tmp.GetRawTags(), true)
     endIf
@@ -455,6 +472,7 @@ string[] function GetSlotNames(int page = 1, int perpage = 125)
 endfunction
 
 sslBaseAnimation[] function GetSlots(int page = 1, int perpage = 125)
+  SyncBackEnd()
   perpage = PapyrusUtil.ClampInt(perpage, 1, 128)
   if page > PageCount(perpage) || page < 1
     return sslUtility.AnimationArray(0)
@@ -467,7 +485,7 @@ sslBaseAnimation[] function GetSlots(int page = 1, int perpage = 125)
   while i
     i -= 1
     n -= 1
-    sslBaseanimation tmp = GetBySlot(n)
+    sslBaseanimation tmp = GetNthAlias(n) as sslBaseAnimation
     if tmp
       PageSlots[i] = tmp
     endIf

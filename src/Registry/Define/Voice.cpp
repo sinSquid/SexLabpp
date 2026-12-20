@@ -142,7 +142,8 @@ namespace Registry
         if (v.IsMap()) {
             for (auto&& it : v) {
                 auto sound = Util::FormFromString<RE::TESSound*>(it.first.as<std::string>());
-                data.emplace_back(sound, static_cast<uint8_t>(it.second.as<uint32_t>()));
+                if (sound)
+                    data.emplace_back(sound, static_cast<uint8_t>(it.second.as<uint32_t>()));
             }
         } else {
             const auto max = static_cast<float>(v.size());

@@ -427,12 +427,11 @@ Function PickRandomScene(String asNewScene)
 		return
 	EndIf
 	If (asNewScene == "")
-		int i = sceneSet.Find(GetActiveScene())
-		int r = Utility.RandomInt(0, sceneSet.Length - 1)
-		While(r == i)
-			r = Utility.RandomInt(0, sceneSet.Length - 1)
-		EndWhile
-		asNewScene = sceneSet[r]
+		sceneSet = PapyrusUtil.RemoveString(sceneSet, GetActiveScene())
+		If (!sceneSet.Length)
+			return
+		EndIf
+		asNewScene = sceneSet[Utility.RandomInt(0, sceneSet.Length - 1)]
 	EndIf
 	Log("Changing running scene from " + GetActiveScene() + " to " + asNewScene)
 	SendThreadEvent("AnimationChange")

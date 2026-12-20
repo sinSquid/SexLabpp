@@ -618,7 +618,7 @@ int function CountValidRaceKey(string[] RaceKeys)
 	int ret = 0
 	int i = 0
 	While(i < RaceKeys.Length)
-		If (RaceKeys[i] && racekeys_.Find(RaceKeys[i]))
+		If (RaceKeys[i] && racekeys_.Find(RaceKeys[i]) != -1)
 			ret += 1
 		EndIf
 		i += 1

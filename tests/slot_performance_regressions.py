@@ -61,7 +61,7 @@ class SlotPerformance(unittest.TestCase):
                         self.assertIn(index,range(count))
                         return registered[index]
                     env = Env(page=page, perpage=page_size, Slotted=count,
-                              SyncBackend=lambda:None,GetAliases=lambda:aliases,GetNthAlias=row,GetBySlot=row,
+                              SyncBackend=lambda:None,SyncBackEnd=lambda:None,GetAliases=lambda:aliases,GetNthAlias=row,GetBySlot=row,
                               PageCount=lambda n:lookups.append(n) or pages,
                               PapyrusUtil=NS(ClampInt=lambda n,lo,hi:min(hi,max(lo,n))), sslUtility=arrays)
                     output, _ = call(script,'GetSlots',env)
@@ -82,7 +82,7 @@ class SlotPerformance(unittest.TestCase):
                 with self.subTest(script=script, count=count, pages=pages):
                     registered = Array(NS(Registered=True, id=i) for i in range(count))
                     result, _ = call(script,'GetSlots',dict(page=2, perpage=2,
-                        PageCount=lambda width:pages, Slotted=count, SyncBackend=lambda:None,
+                        PageCount=lambda width:pages, Slotted=count, SyncBackend=lambda:None, SyncBackEnd=lambda:None,
                         GetAliases=lambda:registered, GetNthAlias=registered.__getitem__,
                         GetBySlot=registered.__getitem__, PapyrusUtil=clamp, sslUtility=arrays))
                     self.assertEqual(result,registered[2:4])
@@ -91,11 +91,14 @@ class SlotPerformance(unittest.TestCase):
         records = [NS(Enabled=True), None, NS(Enabled=False), NS(Enabled=True)]
         for filter_disabled in (True,False):
             visited=[]
+            syncs=[]
             def get(index):
                 visited.append(index)
                 return records[index] or False
             result,_ = call('sslAnimationSlots','GetCount',
-                            dict(IgnoreDisabled=filter_disabled,Slotted=len(records),GetBySlot=get))
+                            dict(IgnoreDisabled=filter_disabled,Slotted=len(records),GetNthAlias=get,
+                                 SyncBackEnd=lambda: syncs.append(1)))
+            self.assertEqual(len(syncs), int(filter_disabled))
             self.assertEqual(result,2 if filter_disabled else len(records))
             self.assertEqual(visited,[3,2,1,0] if filter_disabled else [])
 

@@ -29,6 +29,8 @@ namespace Thread::Interface
             std::string annotations;
             bool isActive{ false };
             char annotBuf[256]{};
+
+            void RefreshTags();
         };
 
         void OnSceneSelected(SceneHUD& a_hud, const std::string& a_sceneId);

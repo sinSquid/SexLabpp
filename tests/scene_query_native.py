@@ -31,6 +31,7 @@ furniture = read('src/Registry/Define/Furniture.cpp')
 registry = read('src/Papyrus/SexLabRegistry.cpp')
 code = r'''
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -443,7 +444,51 @@ void test(){
     assert((OrderVoiceSlots(nullptr,{"Zulu","old","Zulu",""},{"","Alpha","Zulu","Alpha"})==vector<string>{"Zulu","Alpha"}));
     assert(OrderVoiceSlots(nullptr,{"Zulu"},{""}).empty());
 }}
-int main(){stage_order::test();hud_sample::test();nearest_furniture::test();annotations::test();voices::test();graph_test::test();ranking::test();offsets::test();queries::test();}
+namespace permutations {
+namespace RE {struct Actor {}; }
+namespace Registry {struct ActorFragment {static constexpr int MAX_ACTOR_COUNT=5;};}
+struct Instance {
+    struct Position { RE::Actor* actor; unsigned availableSlots=0; };
+    vector<Position> positions;
+    vector<vector<RE::Actor*>> assignments;
+    decltype(assignments)::iterator activeAssignment;
+    int activeStage=0, advances=0;
+    void AdvanceScene(int) { ++advances; }
+    Position* GetPosition(RE::Actor* actor) {
+        assert(actor);
+        for(auto& position:positions) if(position.actor==actor) return &position;
+        return nullptr;
+    }
+    int32_t GetUniquePermutations(RE::Actor*);
+    int32_t GetCurrentPermutation(RE::Actor*);
+    bool SetNextPermutation(RE::Actor*);
+    void refresh() {
+''' + between(read('src/Thread/Thread.cpp'), '        static_assert(Registry::ActorFragment::MAX_ACTOR_COUNT', '        baseCoordinates = center.GetBaseCoordinates();') + r'''
+        activeAssignment=assignments.begin();
+    }
+};
+''' + ''.join(function(read('src/Thread/Thread.cpp'), signature) for signature in (
+    'int32_t Instance::GetUniquePermutations(', 'int32_t Instance::GetCurrentPermutation(', 'bool Instance::SetNextPermutation(')) + r'''
+void test(){
+    RE::Actor a,b,c,other;
+    Instance t;
+    t.positions={{&a},{&b},{&c}};
+    t.assignments={{&a,&b,&c},{&c,&b,&a},{&b,&c,&a}};
+    t.refresh();
+    assert(!t.SetNextPermutation(&a));
+    t.activeStage=1;
+    assert(!t.SetNextPermutation(nullptr) && !t.SetNextPermutation(&other));
+    assert(t.GetUniquePermutations(&a)==2 && t.GetCurrentPermutation(&a)==1);
+    assert(t.SetNextPermutation(&a) && t.GetCurrentPermutation(&a)==2);
+    assert(t.activeAssignment==t.assignments.begin()+1);
+    assert(t.SetNextPermutation(&a) && t.GetCurrentPermutation(&a)==1);
+    t.assignments={{&c,&a,&b}};
+    t.refresh();
+    assert(t.GetUniquePermutations(&a)==1 && !t.SetNextPermutation(&a));
+    assert(t.advances==2);
+}
+}
+int main(){permutations::test();stage_order::test();hud_sample::test();nearest_furniture::test();annotations::test();voices::test();graph_test::test();ranking::test();offsets::test();queries::test();}
 '''
 
 thread = read('src/Thread/Thread.cpp')

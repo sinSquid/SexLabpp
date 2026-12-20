@@ -50,7 +50,7 @@ namespace Thread
             const Registry::Voice* voice{ nullptr };
             const Registry::Expression* expression{ nullptr };
             std::optional<float> ghostAlpha{ std::nullopt };
-            uint8_t uniquePermutations{ 0 };
+            uint32_t availableSlots{ 0 };
             bool playbackSpeedPending{ false };
             uint32_t sampledInteractionMask{ 0 };
             uint64_t sampledInteractionLayout{ 0 };

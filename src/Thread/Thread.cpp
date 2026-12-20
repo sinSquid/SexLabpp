@@ -1,4 +1,6 @@
 #include "Thread.h"
+
+#include <bit>
 #include "VRAnimObjects.h"
 
 #include "Registry/Library.h"
@@ -323,14 +325,14 @@ namespace Thread
         activeScene = a_scene;
         ReleaseAnimations();
         pendingAnimations.clear();
-        std::map<RE::Actor*, std::set<size_t>> uniquePositions;
+        static_assert(Registry::ActorFragment::MAX_ACTOR_COUNT <= 32);
+        for (auto& position : positions)
+            position.availableSlots = 0;
         for (const auto& assignment : assignments) {
-            for (size_t i = 0; i < assignment.size(); i++) {
-                uniquePositions[assignment[i]].insert(i);
+            for (size_t i = 0; i < assignment.size(); ++i) {
+                if (auto* position = GetPosition(assignment[i]))
+                    position->availableSlots |= 1u << i;
             }
-        }
-        for (auto&& p : positions) {
-            p.uniquePermutations = static_cast<uint8_t>(uniquePositions[p.data.GetActor()].size());
         }
         baseCoordinates = center.GetBaseCoordinates();
         Registry::Library::GetSingleton()->ReadScene(activeScene, [&](const auto* scene) {
@@ -577,84 +579,44 @@ namespace Thread
 
     int32_t Instance::GetUniquePermutations(RE::Actor* a_actor)
     {
-        const auto position = GetPosition(a_actor);
-        if (!position) {
-            logger::warn("Actor {} is not part of the current scene.", a_actor->GetFormID());
-            return 0;
-        }
-        return position->uniquePermutations;
+        const auto* position = a_actor ? GetPosition(a_actor) : nullptr;
+        return position ? std::popcount(position->availableSlots) : 0;
     }
 
     int32_t Instance::GetCurrentPermutation(RE::Actor* a_actor)
     {
-        const auto position = GetPosition(a_actor);
-        if (!position) {
-            logger::error("Actor {} is not part of the current scene.", a_actor->GetFormID());
+        const auto* position = a_actor ? GetPosition(a_actor) : nullptr;
+        if (!position || activeAssignment == assignments.end())
             return 0;
-        }
-
-        const auto currentPosition = std::distance(activeAssignment->begin(), std::find(activeAssignment->begin(), activeAssignment->end(), a_actor));
-        if (currentPosition < 0 || static_cast<size_t>(currentPosition) == activeAssignment->size()) {
-            logger::error("Actor {} is not part of the current assignment.", a_actor->GetFormID());
+        const auto current = std::ranges::find(*activeAssignment, a_actor);
+        if (current == activeAssignment->end())
             return 0;
-        }
-
-        std::set<ptrdiff_t> uniquePositions;
-        for (const auto& assignment : assignments) {
-            const auto actorIt = std::find(assignment.begin(), assignment.end(), a_actor);
-            if (actorIt == assignment.end()) {
-                logger::error("Actor {} is not part of a scene assignment.", a_actor->GetFormID());
-                return 0;
-            }
-            uniquePositions.insert(std::distance(assignment.begin(), actorIt));
-        }
-
-        const auto currentIt = uniquePositions.find(currentPosition);
-        return currentIt == uniquePositions.end() ? 0 : static_cast<int32_t>(std::distance(uniquePositions.begin(), currentIt) + 1);
+        const auto slot = std::distance(activeAssignment->begin(), current);
+        const auto lowerSlots = (1u << slot) - 1u;
+        return std::popcount(position->availableSlots & lowerSlots) + 1;
     }
 
     bool Instance::SetNextPermutation(RE::Actor* a_actor)
     {
-        const auto position = GetPosition(a_actor);
-        if (!position) {
-            logger::error("Actor {} is not part of the current scene.", a_actor->GetFormID());
+        if (!a_actor || !activeStage || activeAssignment == assignments.end())
             return false;
-        }
-        if (position->uniquePermutations < 2) {
-            logger::info("Actor {} has no alternative permutations.", a_actor->GetFormID());
+        const auto* position = GetPosition(a_actor);
+        if (!position || std::popcount(position->availableSlots) < 2)
             return false;
-        }
-
-        std::set<ptrdiff_t> uniquePositions;
-        for (const auto& assignment : assignments) {
-            const auto actorIt = std::find(assignment.begin(), assignment.end(), a_actor);
-            if (actorIt == assignment.end()) {
-                logger::error("Actor {} is not part of a scene assignment.", a_actor->GetFormID());
-                return false;
-            }
-            uniquePositions.insert(std::distance(assignment.begin(), actorIt));
-        }
-
-        const auto currentActorIt = std::find(activeAssignment->begin(), activeAssignment->end(), a_actor);
-        if (currentActorIt == activeAssignment->end()) {
-            logger::error("Actor {} is not part of the current assignment.", a_actor->GetFormID());
+        const auto current = std::ranges::find(*activeAssignment, a_actor);
+        if (current == activeAssignment->end())
             return false;
-        }
-        const auto currentPosition = std::distance(activeAssignment->begin(), currentActorIt);
-        auto targetPosition = uniquePositions.upper_bound(currentPosition);
-        if (targetPosition == uniquePositions.end())
-            targetPosition = uniquePositions.begin();
 
-        for (auto it = assignments.begin(); it < assignments.end(); it++) {
-            const auto actorIt = std::find(it->begin(), it->end(), a_actor);
-            if (std::distance(it->begin(), actorIt) == *targetPosition) {
+        const auto slot = std::distance(activeAssignment->begin(), current);
+        const auto higherSlots = position->availableSlots & (~1u << slot);
+        const auto target = static_cast<size_t>(std::countr_zero(higherSlots ? higherSlots : position->availableSlots));
+        for (auto it = assignments.begin(); it != assignments.end(); ++it) {
+            if (target < it->size() && (*it)[target] == a_actor) {
                 activeAssignment = it;
                 AdvanceScene(activeStage);
-                logger::info("Actor {} changed to scene position {}.", a_actor->GetFormID(), *targetPosition + 1);
                 return true;
             }
         }
-        logger::warn("Actor {} has no alternative permutations.", a_actor->GetFormID());
         return false;
     }
 

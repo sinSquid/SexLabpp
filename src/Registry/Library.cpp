@@ -299,7 +299,7 @@ namespace Registry
         }
         if (ret.empty())
             return nullptr;
-        if (auto voiceForm = base->GetVoiceType()) {
+        if (auto voiceForm = base ? base->GetVoiceType() : nullptr) {
             auto where = savedPitches.find(voiceForm->formID);
             if (where != savedPitches.end()) {
                 const auto [pitch, voice] = where->second;

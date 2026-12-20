@@ -154,6 +154,42 @@ class StageTimer(unittest.TestCase):
 
 
 class LegacyQueries(unittest.TestCase):
+    def test_race_key_lookup_checks_the_index(self):
+        for keys, expected in ((["first"], 1), (["missing"], 0), (["", "second", "missing"], 1)):
+            env = dict(RaceKeys=Array(keys), GetRaceTypes=lambda: Array(["first", "second"]))
+            self.assertEqual(call("sslBaseAnimation", "CountValidRaceKey", env)[0], expected)
+
+    def test_proxy_list_trims_before_reading_and_skips_holes(self):
+        class Flags(Array):
+            def RFind(self, value, end):
+                return next(i for i in range(end, -1, -1) if self[i] == value)
+
+        for size in (4, 126, 127):
+            synced = []
+            env = dict(Valid=Flags([True] * (size + 1)), Slotted=size,
+                       SyncBackEnd=lambda: synced.append(1),
+                       GetAliases=lambda: Array(None if i == 2 else str(i) for i in range(size)),
+                       Utility=NS(RandomInt=lambda lo, hi: lo),
+                       sslUtility=NS(AnimationArray=lambda n: Array([None] * n)))
+            result, _ = call("sslAnimationSlots", "GetList", env)
+            expected = [str(i) for i in reversed(range(size)) if i != 2][:125]
+            self.assertEqual(result, expected)
+            self.assertEqual(synced, [1])
+
+    def test_empty_proxy_pool_returns_none(self):
+        env = dict(SyncBackEnd=lambda: None, _proxyid=Array(), asScene="missing")
+        self.assertIsNone(call("sslAnimationSlots", "GetSetAnimation", env)[0])
+
+    def test_random_scene_excludes_all_current_duplicates(self):
+        for ids in (["old", "old"], ["old", "old", "new"]):
+            effects = []
+            env = dict(asNewScene="", GetPlayingScenes=lambda: Array(ids), GetActiveScene=lambda: "old",
+                       PapyrusUtil=NS(RemoveString=lambda a, value: Array(i for i in a if i != value)),
+                       Utility=NS(RandomInt=lambda lo, hi: lo), SendThreadEvent=effects.append,
+                       ResetScene=effects.append)
+            call("sslThreadController", "PickRandomScene", env)
+            self.assertEqual(effects, ["AnimationChange", "new"] if "new" in ids else [])
+
     def test_unavailable_actor_thread_ids(self):
         for idx in (-1, 0, 1):
             result, _ = call("sslThreadSlots", "GetThread", dict(aiThreadID=idx, Threads=Array(["a"])))

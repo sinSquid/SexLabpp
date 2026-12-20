@@ -39,6 +39,25 @@ namespace Thread::Interface
         _hoveredIndex = -1;
     }
 
+    void SceneSelectPanel::SceneEntry::RefreshTags()
+    {
+        tags.clear();
+        annotations.clear();
+        Registry::Library::GetSingleton()->ReadScene(scene, [&](const auto* current) {
+            for (const auto& tag : current->GetTags().AsVector()) {
+                if (!tags.empty())
+                    tags += ", ";
+                tags += tag.c_str();
+            }
+            for (const auto& annotation : current->GetTags().GetAnnotations()) {
+                if (!annotations.empty())
+                    annotations += ", ";
+                annotations += annotation.c_str();
+            }
+        });
+        std::snprintf(annotBuf, sizeof(annotBuf), "%s", annotations.c_str());
+    }
+
     void SceneSelectPanel::OnAnnotationSave(SceneEntry& e)
     {
         const std::string trimmed = [&] {
@@ -70,7 +89,8 @@ namespace Thread::Interface
                 scene->GetTags().AddAnnotation(annotation);
             return true;
         });
-        e.annotations = trimmed;
+        e.RefreshTags();
+        RebuildFilter(true);
     }
 
     void SceneSelectPanel::RebuildEntries(SceneHUD& a_hud)
@@ -94,19 +114,7 @@ namespace Thread::Interface
                 e.packageName = pkg->GetName().c_str();
                 e.author = pkg->GetAuthor().c_str();
             }
-            lib->ReadScene(sc, [&](const Registry::Animation::Scene* scene) {
-                for (const auto& tag : scene->GetTags().AsVector()) {
-                    if (!e.tags.empty())
-                        e.tags += ", ";
-                    e.tags += tag.c_str();
-                }
-                for (const auto& annotation : scene->GetTags().GetAnnotations()) {
-                    if (!e.annotations.empty())
-                        e.annotations += ", ";
-                    e.annotations += annotation.c_str();
-                }
-            });
-            std::snprintf(e.annotBuf, sizeof(e.annotBuf), "%s", e.annotations.c_str());
+            e.RefreshTags();
             _entries.push_back(std::move(e));
         }
 
