@@ -189,7 +189,7 @@ class SceneChangeRefresh(unittest.TestCase):
                        _animationSyncPending=False, _Positions=["actor"], _StageHistory=[],
                        IsCurrentPlayback=lambda revision: True, UnregisterForUpdate=lambda: None,
                        GetActiveScene=lambda: "old", AddExperience=lambda *args: None,
-                       SetActiveScene=lambda scene: accepted, SortAliasesToPositions=lambda: calls.append("sort"),
+                       CanSelectScene=lambda scene: True, SetActiveScene=lambda scene: accepted, SortAliasesToPositions=lambda: calls.append("sort"),
                        SexLabRegistry=NS(StageExists=lambda *args: True, GetStripDataA=lambda *args: [12],
                                          GetPositionSexA=lambda *args: [1]),
                        ActorAlias=[NS(TryLockAndUnpause=lambda: None, ResetPosition=lambda *args: calls.append("legacy"),

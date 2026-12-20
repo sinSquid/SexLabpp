@@ -650,6 +650,12 @@ namespace Papyrus::ThreadModel
         return Random::draw(weights);
     }
 
+    bool CanSelectScene(QUESTARGS, RE::BSFixedString a_sceneid)
+    {
+        GET_INSTANCE(false);
+        return instance->CanSelectScene(Registry::Library::GetSingleton()->GetSceneById(a_sceneid));
+    }
+
     bool SetActiveScene(QUESTARGS, RE::BSFixedString a_sceneid)
     {
         GET_INSTANCE(false);

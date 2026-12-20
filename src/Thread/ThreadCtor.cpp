@@ -4,6 +4,8 @@
 #include "Registry/Util/RayCast/Offsets.h"
 #include "Thread/Interface/FurnSelectMenu.h"
 #include "Util/Navmesh.h"
+#include "Util/Script.h"
+#include "Util/StringUtil.h"
 #include "Util/WallDetector.h"
 #include "Util/World.h"
 #include <future>
@@ -27,6 +29,22 @@ namespace Thread
     Instance::Instance(RE::TESQuest* a_linkedQst, const std::vector<RE::Actor*>& a_submissives, uint64_t a_ticket, int a_revision) :
       linkedQst(a_linkedQst), setupTicket(a_ticket), setupRevision(a_revision), center(nullptr), scenes({})
     {
+        if (const auto script = Script::GetScriptObject(linkedQst, "sslThreadModel")) {
+            if (const auto* tags = script->GetProperty("SceneQueryTags"); tags && tags->IsString()) {
+                sceneQueryTags = tags->GetString();
+                const auto tokens = Util::StringSplit(sceneQueryTags, ",");
+                if (std::ranges::any_of(tokens, [](auto token) { return !token.starts_with('!'); }))
+                    sceneQuery.emplace(tokens);
+            }
+            if (const auto* ids = script->GetProperty("RequestedSceneIDs"); ids && ids->IsArray()) {
+                if (const auto values = ids->GetArray()) {
+                    for (const auto& id : *values) {
+                        if (id.IsString())
+                            requestedSceneIDs.emplace(id.GetString());
+                    }
+                }
+            }
+        }
         pendingCenterAct = InitializeReferences(a_submissives);
     }
 
@@ -86,6 +104,8 @@ namespace Thread
             std::vector<const Registry::Animation::Scene*> compatible;
             compatible.reserve(a_scenes[i].size());
             for (const auto* it : a_scenes[i]) {
+                if (!MatchesSceneRequest(it))
+                    continue;
                 if (it->RequiresFurniture() && a_furniturepref == FurniturePreference::Disallow) {
                     logger::warn("Scene {}, {} requires furniture, but furniture is disallowed.", it->GetId(), it->GetName());
                     continue;
@@ -97,7 +117,7 @@ namespace Thread
                 compatible.push_back(it);
             }
             scenes[i] = std::move(compatible);
-            if (i == SceneType::Primary && scenes[i].empty()) {
+            if (i == SceneType::Primary && scenes[i].empty() && requestedSceneIDs.empty()) {
                 logger::warn("No primary scenes found for thread.");
                 const auto lib = Registry::Library::GetSingleton();
                 std::vector<RE::Actor*> pos, subm;
@@ -108,8 +128,9 @@ namespace Thread
                     if (position.data.IsSubmissive())
                         subm.push_back(actor);
                 }
+                const auto tags = Util::StringSplit(sceneQueryTags, ",");
                 do {
-                    scenes[i] = lib->LookupScenes(pos, {}, subm);
+                    scenes[i] = sceneQuery ? lib->LookupScenesMatching(pos, *sceneQuery, subm, tags) : lib->LookupScenes(pos, tags, subm);
                     std::erase_if(scenes[i], [&](const auto* scene) {
                         return (scene->RequiresFurniture() && a_furniturepref == FurniturePreference::Disallow) ||
                                !scene->HasAssignment(fragments);

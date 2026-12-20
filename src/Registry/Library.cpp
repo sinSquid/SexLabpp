@@ -7,6 +7,12 @@ namespace Registry
 {
     std::vector<const Animation::Scene*> Library::LookupScenes(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string_view>& a_tags, const std::vector<RE::Actor*>& a_submissives) const
     {
+        return LookupScenesMatching(a_actors, TagDetails{ a_tags }, a_submissives, a_tags);
+    }
+
+    std::vector<const Animation::Scene*> Library::LookupScenesMatching(const std::vector<RE::Actor*>& a_actors, const TagDetails& a_filter,
+        const std::vector<RE::Actor*>& a_submissives, const std::vector<std::string_view>& a_tags) const
+    {
         const bool traceQuery = Settings::bDebugMode.load(std::memory_order_relaxed) || spdlog::should_log(spdlog::level::debug);
         const auto start = traceQuery ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         std::vector<ActorFragment> fragments;
@@ -23,7 +29,6 @@ namespace Registry
         if (fragments.empty())
             return {};
         const auto hash = ActorFragment::MakeFragmentHash(fragments);
-        TagDetails tags{ a_tags };
         const auto describeTags = [&] { return Util::StringJoin(a_tags, ", "); };
         size_t bucketSize;
         size_t enabled = 0;
@@ -42,7 +47,7 @@ namespace Registry
                 if (!scene->IsEnabled() || scene->IsPrivate())
                     continue;
                 ++enabled;
-                if (scene->IsCompatibleTags(tags))
+                if (scene->IsCompatibleTags(a_filter))
                     ret.push_back(scene);
             }
         }

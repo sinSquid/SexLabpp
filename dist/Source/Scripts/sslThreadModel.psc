@@ -561,6 +561,10 @@ EndProperty
 bool Property AutoAdvance Auto Hidden
 bool Property LeadIn Auto Hidden
 
+; The original query and explicit IDs survive a same-thread restart.
+; _ThreadTags is only the intersection of the currently loaded scenes.
+String Property SceneQueryTags = "" Auto Hidden
+String[] Property RequestedSceneIDs Auto Hidden
 String[] _ThreadTags
 String[] _ContextTags
 String[] _Hooks
@@ -1282,6 +1286,9 @@ State Animating
 			return true
 		EndIf
 		If (_animationSyncPending)
+			If (!CanSelectScene(asNewScene))
+				return false
+			EndIf
 			_queuedSceneReset = asNewScene
 			return true
 		EndIf
@@ -1295,15 +1302,17 @@ State Animating
 		If (!IsCurrentPlayback(aiRevision) || _animationSyncPending)
 			return false
 		EndIf
+		String currentScene = GetActiveScene()
+		bool switchScene = asNewScene != currentScene
+		If (switchScene && !CanSelectScene(asNewScene))
+			return false
+		EndIf
+		If (!IsCurrentPlayback(aiRevision) || _animationSyncPending)
+			return false
+		EndIf
 		_animationSyncPending = true
 		_sceneResetSyncPending = true
 		UnregisterForUpdate()
-		String currentScene = GetActiveScene()
-		AddExperience(_Positions, currentScene, _StageHistory)
-		If (!IsCurrentPlayback(aiRevision))
-			return false
-		EndIf
-		bool switchScene = asNewScene != currentScene
 		If (switchScene)
 			bool changedScene = SetActiveScene(asNewScene)
 			If (!IsCurrentPlayback(aiRevision))
@@ -1319,6 +1328,12 @@ State Animating
 				RegisterForSingleUpdate(ANIMATING_UPDATE_INTERVAL)
 				return false
 			EndIf
+		EndIf
+		AddExperience(_Positions, currentScene, _StageHistory)
+		If (!IsCurrentPlayback(aiRevision))
+			return false
+		EndIf
+		If (switchScene)
 			SortAliasesToPositions()
 		EndIf
 		String activeScene = GetActiveScene()
@@ -1681,6 +1696,18 @@ State Animating
 	EndFunction
 
 	bool Function ResetAnimationQuick(String asTagString = "")
+		If (SceneQueryTags != "" || RequestedSceneIDs.Length)
+			int revision = PlaybackRevision
+			String[] matches = SexLabRegistry.ValidateScenesA(GetPlayingScenes(), _Positions, asTagString, GetSubmissives())
+			int index = 0
+			While (index < matches.Length)
+				If (matches[index] != GetActiveScene() && CanSelectScene(matches[index]))
+					return IsCurrentPlayback(revision) && ResetScene(matches[index])
+				EndIf
+				index += 1
+			EndWhile
+			return false
+		EndIf
 		UnregisterForUpdate()
 		String[] validScenes = SexLabRegistry.LookupScenesA(_Positions, asTagString, GetSubmissives(), _furniStatus, CenterRef)
 		If ((validScenes.Length < 1) || (validScenes[0] == ""))
@@ -1891,6 +1918,7 @@ EndFunction
 ; Set location for all _Positions on CenterAlias, incl offset, and queue their respective animations. _Positions are assumed to be sorted by scene
 String[] Function AdvanceScene(String[] asHistory, String asNextStageId) native
 int Function SelectNextStage(String[] asThreadTags) native
+bool Function CanSelectScene(String asScene) native
 bool Function SetActiveScene(String asScene) native
 bool Function ReassignCenter(ObjectReference CenterOn) native
 bool Function SetNextPermutation(Actor akActor) native
@@ -2039,12 +2067,19 @@ State Ending
 			akCenter = CenterRef
 		EndIf
 		String[] validScenes
-		If (akCenter == CenterRef)
-			validScenes = SexLabRegistry.ValidateScenesA(GetPrimaryScenes(), akNewPositions, "", akSubmissives)
+		If (RequestedSceneIDs.Length)
+			validScenes = SexLabRegistry.ValidateScenesA(RequestedSceneIDs, akNewPositions, "", akSubmissives)
+		ElseIf (akCenter == CenterRef)
+			validScenes = SexLabRegistry.ValidateScenesA(GetPrimaryScenes(), akNewPositions, SceneQueryTags, akSubmissives)
 		EndIf
 		If (validScenes.Length == 0)
-			String threadTags = PapyrusUtil.StringJoin(_ThreadTags)
-			validScenes = SexLabRegistry.LookupScenesA(akNewPositions, threadTags, akSubmissives, _furniStatus, akCenter)
+			If (!RequestedSceneIDs.Length)
+				String threadTags = SceneQueryTags
+				If (threadTags == "")
+					threadTags = PapyrusUtil.StringJoin(_ThreadTags)
+				EndIf
+				validScenes = SexLabRegistry.LookupScenesA(akNewPositions, threadTags, akSubmissives, _furniStatus, akCenter)
+			EndIf
 			If (validScenes.Length == 0)
 				Log("Unable to find a valid scene for the given actors", "ResetAnimation()")
 				RegisterForSingleUpdateGameTime(0.1)
@@ -2581,6 +2616,8 @@ Function Initialize()
 	_StageHistory = Utility.CreateStringArray(0)
 	_furniStatus = FURNI_ALLOW
 	LeadIn = false
+	SceneQueryTags = ""
+	RequestedSceneIDs = none
 	_ThreadTags = Utility.CreateStringArray(0)
 	_ContextTags = Utility.CreateStringArray(0)
 	_Hooks = Utility.CreateStringArray(0)

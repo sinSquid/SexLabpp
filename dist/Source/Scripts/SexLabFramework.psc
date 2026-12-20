@@ -91,7 +91,7 @@ SexLabThread Function StartSceneA(Actor[] akPositions, String asTags, Actor[] ak
     Log("StartScene() - Failed to find valid animations")
     return none
   EndIf
-  return StartSceneImpl(akPositions, scenes, asTags, akSubmissives, akCenter, aiFurniture, asHook)
+  return StartSceneRequest(akPositions, scenes, asTags, akSubmissives, akCenter, aiFurniture, asHook, true)
 EndFunction
 
 ; Start a scene with pre-defined animations
@@ -931,6 +931,16 @@ endProperty
 
 ;/* DEPRECATED! */;
 int function StartSex(Actor[] Positions, sslBaseAnimation[] Anims, Actor Victim = none, ObjectReference CenterOn = none, bool AllowBed = true, string Hook = "")
+  String[] requestedIDs
+  If (Anims.Length)
+    If (Anims.Find(none) != -1)
+      return -1
+    EndIf
+    requestedIDs = sslBaseAnimation.AsSceneIDs(Anims)
+    If (!requestedIDs.Length)
+      return -1
+    EndIf
+  EndIf
   bool traceStartup = Config.DebugMode
   float requestStartedAt
   If (traceStartup)
@@ -944,7 +954,10 @@ int function StartSex(Actor[] Positions, sslBaseAnimation[] Anims, Actor Victim 
     Log("StartSex() - Failed to add some actors to thread")
     return -1
   EndIf
-  thread.SetAnimations(Anims)
+  If (requestedIDs.Length)
+    thread.RequestedSceneIDs = requestedIDs
+    thread.SetScenes(requestedIDs)
+  EndIf
   thread.CenterOnObject(CenterOn)
   thread.DisableBedUse(!AllowBed)
   thread.SetHook(Hook)
@@ -1753,6 +1766,10 @@ sslThreadModel Function NewThread(float TimeOut = 5.0)
 EndFunction
 
 SexLabThread Function StartSceneImpl(Actor[] akPositions, String[] asScenes, String asContext, Actor[] akSubmissive, ObjectReference akCenter, int aiFurniture, String asHook)
+  return StartSceneRequest(akPositions, asScenes, asContext, akSubmissive, akCenter, aiFurniture, asHook, false)
+EndFunction
+
+SexLabThread Function StartSceneRequest(Actor[] akPositions, String[] asScenes, String asContext, Actor[] akSubmissive, ObjectReference akCenter, int aiFurniture, String asHook, bool abTagQuery)
   bool traceStartup = Config.DebugMode
   float requestStartedAt
   If (traceStartup)
@@ -1767,6 +1784,11 @@ SexLabThread Function StartSceneImpl(Actor[] akPositions, String[] asScenes, Str
     return none
   EndIf
   thread.SetScenes(asScenes)
+  If (abTagQuery)
+    thread.SceneQueryTags = asContext
+  ElseIf (asScenes.Length)
+    thread.RequestedSceneIDs = Utility.ResizeStringArray(asScenes, asScenes.Length)
+  EndIf
   thread.CenterOnObject(akCenter)
   thread.SetFurnitureStatus(aiFurniture)
   thread.AddContextEx(asContext)

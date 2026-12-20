@@ -75,6 +75,7 @@ namespace Papyrus::ThreadModel
     std::vector<RE::BSFixedString> GetCustomScenes(QUESTARGS);
     std::vector<RE::BSFixedString> AdvanceScene(QUESTARGS, std::vector<RE::BSFixedString> a_history, RE::BSFixedString a_nextStage);
     int SelectNextStage(QUESTARGS, std::vector<RE::BSFixedString> a_tags);
+    bool CanSelectScene(QUESTARGS, RE::BSFixedString a_sceneid);
     bool SetActiveScene(QUESTARGS, RE::BSFixedString a_sceneid);
     bool ReassignCenter(QUESTARGS, RE::TESObjectREFR* a_centeron);
     bool SetNextPermutation(QUESTARGS, RE::Actor* a_position);
@@ -153,6 +154,7 @@ namespace Papyrus::ThreadModel
         REGISTERFUNC(GetCustomScenes, "sslThreadModel", true);
         REGISTERFUNC(AdvanceScene, "sslThreadModel", false);
         REGISTERFUNC(SelectNextStage, "sslThreadModel", true);
+        REGISTERFUNC(CanSelectScene, "sslThreadModel", true);
         REGISTERFUNC(SetActiveScene, "sslThreadModel", false);
         REGISTERFUNC(ReassignCenter, "sslThreadModel", false);
         REGISTERFUNC(UpdatePlacement, "sslThreadModel", false);

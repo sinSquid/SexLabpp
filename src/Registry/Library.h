@@ -72,6 +72,8 @@ namespace Registry
 
       public:
         _NODISCARD std::vector<const Animation::Scene*> LookupScenes(const std::vector<RE::Actor*>& a_actors, const std::vector<std::string_view>& tags, const std::vector<RE::Actor*>& a_submissives) const;
+        _NODISCARD std::vector<const Animation::Scene*> LookupScenesMatching(const std::vector<RE::Actor*>& a_actors, const TagDetails& a_filter,
+            const std::vector<RE::Actor*>& a_submissives, const std::vector<std::string_view>& a_tags) const;
         _NODISCARD std::vector<const Animation::Scene*> GetByTags(int32_t a_positions, const std::vector<std::string_view>& a_tags) const;
 
         _NODISCARD const Animation::AnimPack* GetPackageFromScene(const Animation::Scene* a_scene) const;

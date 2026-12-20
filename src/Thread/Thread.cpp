@@ -289,13 +289,29 @@ namespace Thread
         }
     }
 
+    bool Instance::MatchesSceneRequest(const Registry::Animation::Scene* a_scene) const
+    {
+        if (!requestedSceneIDs.empty() && !requestedSceneIDs.contains(a_scene->GetId()))
+            return false;
+        if (!sceneQuery)
+            return true;
+
+        bool matches = false;
+        Registry::Library::GetSingleton()->ReadScene(a_scene, [&](const auto* scene) {
+            matches = scene->IsCompatibleTags(*sceneQuery);
+        });
+        return matches;
+    }
+
+    bool Instance::CanSelectScene(const Registry::Animation::Scene* a_scene) const
+    {
+        return a_scene && a_scene->IsCompatibleFurniture(center.offset.type) && MatchesSceneRequest(a_scene);
+    }
+
     bool Instance::SetActiveScene(const Registry::Animation::Scene* a_scene)
     {
-        assert(a_scene);
-        if (!a_scene->IsCompatibleFurniture(center.offset.type)) {
-            logger::warn("Scene {} is not compatible with center reference {}.", a_scene->GetId(), center.GetRef()->GetFormID());
+        if (!CanSelectScene(a_scene))
             return false;
-        }
         const auto fragments = positions | std::views::transform([](const auto& position) { return position.data; }) | std::ranges::to<std::vector>();
         auto newAssignments = a_scene->FindAssignments(fragments);
         if (newAssignments.empty()) {

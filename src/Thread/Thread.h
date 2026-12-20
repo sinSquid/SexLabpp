@@ -1,5 +1,6 @@
 #pragma once
 
+#include <set>
 #include <span>
 
 #include "Registry/Library.h"
@@ -139,6 +140,7 @@ namespace Thread
         bool BeginPlayerDialogueWait();
         bool BeginPlayerSheatheWait();
         void RealignActors();
+        bool CanSelectScene(const Registry::Animation::Scene* a_scene) const;
         bool SetActiveScene(const Registry::Animation::Scene* a_scene);
         const Registry::Animation::Scene* GetActiveScene() { return activeScene; }
         const Registry::Animation::Stage* GetActiveStage() { return activeStage; }
@@ -263,6 +265,10 @@ namespace Thread
         const Registry::Animation::Scene* activeScene{ nullptr };
         const Registry::Animation::Stage* activeStage{ nullptr };
         SceneMapping scenes{};
+        std::string sceneQueryTags;
+        std::optional<Registry::TagDetails> sceneQuery;
+        std::set<RE::BSFixedString, Registry::FixedStringCompare> requestedSceneIDs;
+        bool MatchesSceneRequest(const Registry::Animation::Scene* a_scene) const;
         std::vector<PendingAnimation> pendingAnimations{};
         std::vector<PendingRecovery> pendingRecoveries{};
         float playerSheatheElapsed{ 0.0f };

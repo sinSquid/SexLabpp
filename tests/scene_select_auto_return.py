@@ -100,7 +100,7 @@ for new_shortcut in (False, True):
 for pending, settling, expected_close in ((False, True, False), (True, False, True)):
     e, calls = fixture()
     e['OpenSceneSelect']()
-    e.update(_sceneResetSyncPending=settling, _nextSceneResetAt=0,
+    e.update(CanSelectScene=lambda _: True, _sceneResetSyncPending=settling, _nextSceneResetAt=0,
              _animationSyncPending=pending, Utility=m['SimpleNamespace'](GetCurrentRealTime=lambda: 1),
              Log=lambda *args: None)
     def reset(scene):
