@@ -342,10 +342,14 @@ int function GetCount(bool IgnoreDisabled = true)
   endIf
   SyncBackEnd()
   int Count
+  Alias[] aliases = GetAliases()
   int i = Slotted
+  If (i > aliases.Length)
+    i = aliases.Length
+  EndIf
   while i
     i -= 1
-    sslBaseAnimation slot = GetNthAlias(i) as sslBaseAnimation
+    sslBaseAnimation slot = aliases[i] as sslBaseAnimation
     if slot && slot.Enabled
       Count += 1
     endIf
@@ -360,15 +364,20 @@ int function FindFirstTagged(string Tags, bool IgnoreDisabled = true, bool Rever
   endIf
   SyncBackEnd()
   int count
+  Alias[] aliases = GetAliases()
+  int slotCount = Slotted
+  If (slotCount > aliases.Length)
+    slotCount = aliases.Length
+  EndIf
   int i = 0
   if !Reverse 
-    i = Slotted
+    i = slotCount
   endIf
-  while (i && !Reverse) || (Reverse && i < Slotted)
+  while (i && !Reverse) || (Reverse && i < slotCount)
     if !Reverse 
       i -= 1
     endIf
-    sslBaseAnimation tmp = GetNthAlias(i) as sslBaseAnimation
+    sslBaseAnimation tmp = aliases[i] as sslBaseAnimation
     if tmp
       if ((tmp.Enabled || !IgnoreDisabled) && tmp.HasAllTag(Checking))
         return i
@@ -388,10 +397,14 @@ int function CountTagUsage(string Tags, bool IgnoreDisabled = true)
   endIf
   SyncBackEnd()
   int count
+  Alias[] aliases = GetAliases()
   int i = Slotted
+  If (i > aliases.Length)
+    i = aliases.Length
+  EndIf
   while i
     i -= 1
-    sslBaseAnimation tmp = GetNthAlias(i) as sslBaseAnimation
+    sslBaseAnimation tmp = aliases[i] as sslBaseAnimation
     if tmp
       count += ((tmp.Enabled || !IgnoreDisabled) && tmp.HasAllTag(Checking)) as int
     endIf
@@ -403,10 +416,14 @@ string[] function GetAllTags(int ActorCount = -1, bool IgnoreDisabled = true)
   SyncBackEnd()
   IgnoreDisabled = !IgnoreDisabled
   string[] Output
+  Alias[] aliases = GetAliases()
   int i = Slotted
+  If (i > aliases.Length)
+    i = aliases.Length
+  EndIf
   while i
     i -= 1
-    sslBaseAnimation tmp = GetNthAlias(i) as sslBaseAnimation
+    sslBaseAnimation tmp = aliases[i] as sslBaseAnimation
     if tmp && (IgnoreDisabled || tmp.Enabled) && (ActorCount == -1 || tmp.PositionCount == ActorCount)
       Output = PapyrusUtil.MergeStringArray(Output, tmp.GetRawTags(), true)
     endIf
@@ -486,7 +503,10 @@ sslBaseAnimation[] function GetSlots(int page = 1, int perpage = 125)
   while i
     i -= 1
     n -= 1
-    sslBaseanimation tmp = GetNthAlias(n) as sslBaseAnimation
+    sslBaseanimation tmp
+    If (n >= 0 && n < aliases.Length)
+      tmp = aliases[n] as sslBaseAnimation
+    EndIf
     if tmp
       PageSlots[i] = tmp
     endIf

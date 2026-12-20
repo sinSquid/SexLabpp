@@ -84,22 +84,22 @@ namespace Thread::Interface
         if (!scene || !stage)
             return false;
 
-        const auto adjacent = stage->GetOutgoingEdges();
-        if (adjacent.size() < 2) {
-            return false;
-        }
-
         if (_linkedThread && _linkedThread != a_quest)
             Close();
         _choices.clear();
-        _choices.reserve(adjacent.size());
+        _choices.reserve(2);
         int choiceIdx = 1;
-        for (const auto* next : adjacent) {
+        stage->ForEachOutgoingEdge([&](const auto* next) {
             std::string navText = !next->GetNavigationText().empty() ?
                                       ResolveNavTextPlaceholders(next->GetNavigationText(), inst->GetActors()) :
                                       std::string{ next->GetId().c_str() };
             std::string prefix = std::to_string(choiceIdx++) + ".  ";
             _choices.push_back({ next, std::move(prefix), std::move(navText) });
+            return false;
+        });
+        if (_choices.size() < 2) {
+            _choices.clear();
+            return false;
         }
         _choiceScrollOffsets.assign(_choices.size(), 0.0f);
         _choiceOrigin = stage;
@@ -295,18 +295,18 @@ namespace Thread::Interface
         for (size_t head = 0; head < queue.size(); ++head) {
             const int cur = queue[head];
             const auto* curStage = _graphNodes[cur].stage;
-            const auto adjacent = curStage->GetOutgoingEdges();
-            for (const auto* next : adjacent) {
+            curStage->ForEachOutgoingEdge([&](const auto* next) {
                 const auto it = indexOf.find(next);
                 if (it == indexOf.end())
-                    continue;
+                    return false;
                 const int nextIdx = it->second;
                 _graphEdges.push_back(GraphEdge{ cur, nextIdx });
                 if (layerOf[nextIdx] == -1) {
                     layerOf[nextIdx] = layerOf[cur] + 1;
                     queue.push_back(nextIdx);
                 }
-            }
+                return false;
+            });
         }
 
         // Anything BFS never reached (disconnected islands) still gets drawn, in its own lane.

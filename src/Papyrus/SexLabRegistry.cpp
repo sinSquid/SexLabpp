@@ -740,11 +740,18 @@ namespace Papyrus::SexLabRegistry
     RE::BSFixedString BranchTo(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage, int n)
     {
         STAGE("");
-        const auto edges = stage->GetOutgoingEdges();
-        if (n < 0 || static_cast<size_t>(n) >= edges.size()) {
+        if (n < 0)
             return "";
-        }
-        return edges[n]->GetId();
+        int32_t index = 0;
+        RE::BSFixedString result{};
+        stage->ForEachOutgoingEdge([&](const auto* edge) {
+            if (index++ == n) {
+                result = edge->GetId();
+                return true;
+            }
+            return false;
+        });
+        return result;
     }
 
     int32_t GetNumBranches(STATICARGS, RE::BSFixedString a_id, RE::BSFixedString a_stage)

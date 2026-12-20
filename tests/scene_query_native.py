@@ -84,6 +84,12 @@ struct Stage {
     int visits = 0;
     const string& GetId() const {return id;}
     auto GetOutgoingEdges() {++visits;return edges;}
+    template <typename Fn> bool ForEachOutgoingEdge(Fn&& fn) {
+        ++visits;
+        for (auto* edge : edges)
+            if (fn(edge)) return true;
+        return false;
+    }
 };
 struct Scene {
     weak_ptr<Stage> start;

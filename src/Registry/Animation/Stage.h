@@ -1,5 +1,7 @@
 ﻿#pragma once
+#include <functional>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "Position.h"
@@ -29,6 +31,18 @@ namespace Registry::Animation
         _NODISCARD auto&& GetPositions(this auto&& self) { return self.positions; }
         _NODISCARD std::vector<Stage*> GetOutgoingEdges();
         _NODISCARD std::vector<const Stage*> GetOutgoingEdges() const;
+        template <typename Self, typename Fn>
+        bool ForEachOutgoingEdge(this Self&& self, Fn&& a_visitor)
+        {
+            using Ptr = std::conditional_t<std::is_const_v<std::remove_reference_t<Self>>, const Stage*, Stage*>;
+            for (const auto& edge : self.outgoingEdges) {
+                if (const auto stage = edge.lock()) {
+                    if (std::invoke(a_visitor, static_cast<Ptr>(stage.get())))
+                        return true;
+                }
+            }
+            return false;
+        }
         _NODISCARD bool HasOutgoingEdges() const;
         _NODISCARD size_t GetNumOutgoingEdges() const;
 

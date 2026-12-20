@@ -69,11 +69,7 @@ namespace Registry::Animation
     {
         std::vector<Stage*> ret{};
         ret.reserve(outgoingEdges.size());
-        for (const auto& edge : outgoingEdges) {
-            if (const auto stage = edge.lock()) {
-                ret.push_back(stage.get());
-            }
-        }
+        ForEachOutgoingEdge([&](Stage* stage) { ret.push_back(stage); return false; });
         return ret;
     }
 
@@ -81,11 +77,7 @@ namespace Registry::Animation
     {
         std::vector<const Stage*> ret{};
         ret.reserve(outgoingEdges.size());
-        for (const auto& edge : outgoingEdges) {
-            if (const auto stage = edge.lock()) {
-                ret.push_back(stage.get());
-            }
-        }
+        ForEachOutgoingEdge([&](const Stage* stage) { ret.push_back(stage); return false; });
         return ret;
     }
 
@@ -116,7 +108,7 @@ namespace Registry::Animation
             }
 
             std::vector<const Stage*> longestPath{ stage };
-            for (const auto* next : stage->GetOutgoingEdges()) {
+            stage->ForEachOutgoingEdge([&](const auto* next) {
                 const auto path = self(next);
                 if (path.size() + 1 > longestPath.size()) {
                     longestPath.clear();
@@ -124,7 +116,8 @@ namespace Registry::Animation
                     longestPath.push_back(stage);
                     longestPath.append_range(path);
                 }
-            }
+                return false;
+            });
             inPath.erase(stage);
             return longestPath;
         };
@@ -157,16 +150,17 @@ namespace Registry::Animation
             const auto* stage = queue.front();
             queue.pop();
 
-            const auto edges = stage->GetOutgoingEdges();
-            if (edges.empty()) {
-                return reconstructPath(stage);
-            }
-
-            for (const auto* edge : edges) {
+            bool hasEdges = false;
+            stage->ForEachOutgoingEdge([&](const auto* edge) {
+                hasEdges = true;
                 if (visited.insert(edge).second) {
                     parent[edge] = stage;
                     queue.push(edge);
                 }
+                return false;
+            });
+            if (!hasEdges) {
+                return reconstructPath(stage);
             }
         }
         return { this };

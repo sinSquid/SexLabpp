@@ -185,12 +185,17 @@ sslBaseVoice[] function FilterTaggedVoices(sslBaseVoice[] VoiceList, string[] Ta
 endFunction
 
 sslBaseVoice[] function GetAllGender(int Gender)
+	SyncBackend()
+	Alias[] aliases = GetAliases()
 	bool[] Valid = Utility.CreateBoolArray(Slotted)
 	int i = Valid.Length
 	while i
 		i -= 1
-		sslBaseVoice Slot = GetBySlot(i)
-		Valid[i] = Slot.Registered && Slot.Enabled && !Slot.Creature && (Gender == Slot.Gender || Slot.Gender == -1)
+		sslBaseVoice Slot
+		If (i < aliases.Length)
+			Slot = aliases[i] as sslBaseVoice
+		EndIf
+		Valid[i] = Slot && Slot.Registered && Slot.Enabled && !Slot.Creature && (Gender == Slot.Gender || Slot.Gender == -1)
 	endwhile
 	return GetList(Valid)
 endFunction
@@ -469,7 +474,9 @@ sslBaseVoice[] function GetSlots(int page = 1, int perpage = 125)
 	while i
 		i -= 1
 		n -= 1
-		PageSlots[i] = GetNthAlias(n) as sslBaseVoice
+		If (n >= 0 && n < aliases.Length)
+			PageSlots[i] = aliases[n] as sslBaseVoice
+		EndIf
 	endWhile
 	return PageSlots
 endFunction

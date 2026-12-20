@@ -104,9 +104,10 @@ namespace Registry::Animation
                     return;
                 }
 
-                for (auto* edge : stage->GetOutgoingEdges()) {
+                stage->ForEachOutgoingEdge([&](auto* edge) {
                     stack.push(edge);
-                }
+                    return false;
+                });
             }
         }
 

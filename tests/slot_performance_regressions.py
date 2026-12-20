@@ -96,11 +96,11 @@ class SlotPerformance(unittest.TestCase):
                 visited.append(index)
                 return records[index] or False
             result,_ = call('sslAnimationSlots','GetCount',
-                            dict(IgnoreDisabled=filter_disabled,Slotted=len(records),GetNthAlias=get,
+                            dict(IgnoreDisabled=filter_disabled,Slotted=len(records),GetAliases=lambda:Array(records),GetNthAlias=get,
                                  SyncBackEnd=lambda: syncs.append(1)))
             self.assertEqual(len(syncs), int(filter_disabled))
             self.assertEqual(result,2 if filter_disabled else len(records))
-            self.assertEqual(visited,[3,2,1,0] if filter_disabled else [])
+            self.assertEqual(visited,[])
 
 
 if __name__=='__main__':

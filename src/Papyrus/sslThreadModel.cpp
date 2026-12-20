@@ -637,18 +637,18 @@ namespace Papyrus::ThreadModel
             a_vm->TraceStack("No active stage", a_stackID);
             return 0;
         }
-        const auto adj = stage->GetOutgoingEdges();
-        if (adj.empty())
-            return 0;
         Registry::TagData tags{ a_tags };
         std::vector<int> weights{};
         Registry::Library::GetSingleton()->ReadScene(instance->GetActiveScene(), [&](const auto*) {
             int n = 0;
-            for (const auto* next : adj) {
+            stage->ForEachOutgoingEdge([&](const auto* next) {
                 const auto count = next->GetTags().CountTags(tags);
                 weights.resize(weights.size() + count + 1, n++);
-            }
+                return false;
+            });
         });
+        if (weights.empty())
+            return 0;
         return Random::draw(weights);
     }
 
