@@ -15,7 +15,6 @@ namespace Registry::Animation
 
     struct Scene
     {
-        Scene(std::ifstream& a_stream, uint8_t a_version);
         Scene(const Legacy::Scene& a_legacyScene, std::string_view a_hash, std::vector<std::shared_ptr<Stage>>& a_ownedStages);
         ~Scene() = default;
 

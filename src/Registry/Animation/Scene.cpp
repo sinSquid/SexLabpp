@@ -37,11 +37,6 @@ namespace Registry::Animation
         }
     }
 
-    Scene::Scene(std::ifstream&, uint8_t)
-    {
-        throw std::runtime_error("Scene binary constructor is no longer implementable with the new shared-stage structure");
-    }
-
     Scene::Scene(const Legacy::Scene& a_legacyScene, std::string_view a_hash, std::vector<std::shared_ptr<Stage>>& a_ownedStages) :
       id(a_legacyScene.id),
       name(a_legacyScene.name),

@@ -28,12 +28,13 @@ namespace Thread::Interface
             std::string tags;
             std::string annotations;
             bool isActive{ false };
-            char annotBuf[256]{};
+            std::vector<char> annotBuf;
 
-            void RefreshTags();
+            void RefreshTagsLocked();
         };
 
         void OnSceneSelected(SceneHUD& a_hud, const std::string& a_sceneId);
+        void FinishAnnotationEdit();
         void OnAnnotationSave(SceneEntry& a_entry);
 
         static bool MatchesFilter(const SceneEntry& a_entry, std::string_view a_filter);
@@ -41,6 +42,7 @@ namespace Thread::Interface
         std::vector<SceneEntry> _entries;
         char _searchBuffer[128]{};
         int _hoveredIndex{ -1 };
+        bool _editingAnnotation{ false };
         float _infoCardY{ 0.0f };
 
         std::string _lastFilter;

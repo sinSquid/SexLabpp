@@ -84,10 +84,14 @@ namespace Thread::Interface
         if (!scene || !stage)
             return false;
 
+        const auto count = stage->GetNumOutgoingEdges();
+        if (count < 2)
+            return false;
+
         if (_linkedThread && _linkedThread != a_quest)
             Close();
         _choices.clear();
-        _choices.reserve(2);
+        _choices.reserve(count);
         int choiceIdx = 1;
         stage->ForEachOutgoingEdge([&](const auto* next) {
             std::string navText = !next->GetNavigationText().empty() ?
@@ -97,10 +101,6 @@ namespace Thread::Interface
             _choices.push_back({ next, std::move(prefix), std::move(navText) });
             return false;
         });
-        if (_choices.size() < 2) {
-            _choices.clear();
-            return false;
-        }
         _choiceScrollOffsets.assign(_choices.size(), 0.0f);
         _choiceOrigin = stage;
         _choiceScene = scene;

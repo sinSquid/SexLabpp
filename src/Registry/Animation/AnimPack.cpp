@@ -43,10 +43,9 @@ namespace Registry::Animation
             }
 
             const auto sceneCount = Decode::Read<uint64_t>(stream);
-            scenes.reserve(sceneCount);
-            for (uint64_t i = 0; i < sceneCount; i++) {
-                scenes.push_back(std::make_unique<Scene>(stream, version));
-            }
+            // Version 5 defines shared stages, but no supported scene record layout.
+            if (sceneCount != 0)
+                throw std::runtime_error("Unsupported v5 scene records. Export this animation pack as v4.");
         }
     }
 }

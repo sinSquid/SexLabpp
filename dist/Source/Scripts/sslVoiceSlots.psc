@@ -185,19 +185,19 @@ sslBaseVoice[] function FilterTaggedVoices(sslBaseVoice[] VoiceList, string[] Ta
 endFunction
 
 sslBaseVoice[] function GetAllGender(int Gender)
-	SyncBackend()
+	int limit = Slotted ; Registry synchronizes the bindings.
 	Alias[] aliases = GetAliases()
-	bool[] Valid = Utility.CreateBoolArray(Slotted)
-	int i = Valid.Length
+	If (limit > aliases.Length)
+		limit = aliases.Length
+	EndIf
+	bool[] Valid = Utility.CreateBoolArray(limit)
+	int i = limit
 	while i
 		i -= 1
-		sslBaseVoice Slot
-		If (i < aliases.Length)
-			Slot = aliases[i] as sslBaseVoice
-		EndIf
+		sslBaseVoice Slot = aliases[i] as sslBaseVoice
 		Valid[i] = Slot && Slot.Registered && Slot.Enabled && !Slot.Creature && (Gender == Slot.Gender || Slot.Gender == -1)
 	endwhile
-	return GetList(Valid)
+	return CollectVoiceSlots(Valid, aliases, limit, Valid.Find(true))
 endFunction
 
 sslBaseVoice function PickGender(int Gender = 1)
@@ -351,7 +351,15 @@ sslBaseVoice[] function GetList(bool[] Valid)
 		return Output
 	endIf
 	int limit = Slotted
-	if first >= limit
+	return CollectVoiceSlots(Valid, GetAliases(), limit, first, true)
+endFunction
+
+sslBaseVoice[] function CollectVoiceSlots(bool[] Valid, Alias[] aliases, int limit, int first, bool preserveMask = false)
+	sslBaseVoice[] Output
+	If (limit > aliases.Length)
+		limit = aliases.Length
+	EndIf
+	if first < 0 || first >= limit
 		return Output
 	endIf
 
@@ -367,6 +375,9 @@ sslBaseVoice[] function GetList(bool[] Valid)
 		endWhile
 	endIf
 	if count > 100
+		if preserveMask
+			Valid = PapyrusUtil.ResizeBoolArray(Valid, limit)
+		endIf
 		int last = Valid.RFind(true, limit - 1)
 		while count > 100
 			int removed = Valid.Find(true, Utility.RandomInt(first, last - 1))
@@ -384,7 +395,7 @@ sslBaseVoice[] function GetList(bool[] Valid)
 	int index = first
 	while index >= 0 && index < limit && count > 0
 		count -= 1
-		Output[count] = GetNthAlias(index) as sslBaseVoice
+		Output[count] = aliases[index] as sslBaseVoice
 		index = Valid.Find(true, index + 1)
 	endWhile
 	return Output
@@ -445,10 +456,12 @@ endFunction
 ; ------------------------------------------------------- ;
 
 int function PageCount(int perpage = 125)
-	return ((Slotted as float / perpage as float) as int) + 1
+	perpage = PapyrusUtil.ClampInt(perpage, 1, 128)
+	return (Slotted + perpage - 1) / perpage
 endFunction
 
 int function FindPage(string Registrar, int perpage = 125)
+	perpage = PapyrusUtil.ClampInt(perpage, 1, 128)
 	int i = Registry.Find(Registrar)
 	if i != -1
 		return (i / perpage) + 1
@@ -462,11 +475,15 @@ endfunction
 
 sslBaseVoice[] function GetSlots(int page = 1, int perpage = 125)
 	perpage = PapyrusUtil.ClampInt(perpage, 1, 128)
-	if page > PageCount(perpage) || page < 1
+	if page < 1
+		return sslUtility.VoiceArray(0)
+	endIf
+	int limit = Slotted
+	if page > (limit + perpage - 1) / perpage
 		return sslUtility.VoiceArray(0)
 	endIf
 	int first = (page - 1) * perpage
-	int remaining = PapyrusUtil.ClampInt(Slotted - first, 0, perpage)
+	int remaining = PapyrusUtil.ClampInt(limit - first, 0, perpage)
 	Alias[] aliases = GetAliases()
 	int n = first + remaining
 	sslBaseVoice[] PageSlots = sslUtility.VoiceArray(remaining)
@@ -482,20 +499,28 @@ sslBaseVoice[] function GetSlots(int page = 1, int perpage = 125)
 endFunction
 
 string[] function GetNormalSlotNames(bool WithRandom = false)
-	string[] Output = Utility.CreateStringArray(GetCount(1) + (WithRandom as int))
+	int limit = Slotted
 	Alias[] aliases = GetAliases()
-	int n = Output.Length
-	int i = Slotted
-	while i
-		i -= 1
-		sslBaseVoice Voice = aliases[i] as sslBaseVoice
-		if Voice && !Voice.Creature
-			n -= 1
-			Output[n] = Voice.Name
-		endIf
-	endWhile
+	If (limit > aliases.Length)
+		limit = aliases.Length
+	EndIf
+	string[] Output = Utility.CreateStringArray(limit + (WithRandom as int))
+	int n = 0
 	if WithRandom
 		Output[0] = "$SSL_Random"
+		n = 1
+	endIf
+	int i = 0
+	while i < limit
+		sslBaseVoice Voice = aliases[i] as sslBaseVoice
+		if Voice && !Voice.Creature
+			Output[n] = Voice.Name
+			n += 1
+		endIf
+		i += 1
+	endWhile
+	if n < Output.Length
+		return Utility.ResizeStringArray(Output, n)
 	endIf
 	return Output
 endFunction
@@ -504,10 +529,12 @@ int function GetCount(int flag = 0) ; 0 = all, 1 = normal, -1 = creatures
 	if flag == 0
 		return Slotted
 	endIf
-	SyncBackend()
+	int i = Slotted
 	Alias[] aliases = GetAliases()
 	int count
-	int i = Slotted
+	If (i > aliases.Length)
+		i = aliases.Length
+	EndIf
 	while i
 		i -= 1
 		sslBaseVoice Voice = aliases[i] as sslBaseVoice

@@ -45,6 +45,7 @@ code = r'''
 #include <shared_mutex>
 #include <memory>
 #include <stack>
+#include <span>
 #include <set>
 #include <sstream>
 #include <string>
@@ -494,8 +495,180 @@ void test(){
     assert(t.advances==2);
 }
 }
-int main(){permutations::test();stage_order::test();hud_sample::test();nearest_furniture::test();annotations::test();voices::test();graph_test::test();ranking::test();offsets::test();queries::test();}
+namespace guards {
+void checkVersion5(uint64_t sceneCount) {
+''' + between(read('src/Registry/Animation/AnimPack.cpp'),'            if (sceneCount != 0)','\n        }') + r'''
+}
+struct Stage {size_t count;size_t GetNumOutgoingEdges()const{return count;}};
+bool open(Stage* stage, int a_quest, int& _linkedThread, vector<int>& _choices){
+    auto Close=[&](){_linkedThread=0;};
+''' + between(read('src/Thread/Interface/StageSelectMenu.cpp'),'        const auto count = stage->GetNumOutgoingEdges()', '        int choiceIdx') + r'''
+    return true;
+}
+void test(){
+    checkVersion5(0);
+    for(uint64_t count:{uint64_t{1},numeric_limits<uint64_t>::max()}){
+        bool caught=false;
+        try {checkVersion5(count);} catch(const runtime_error&){caught=true;}
+        assert(caught);
+    }
+    int owner=1; vector<int> choices{1,2};
+    for(Stage stage: {Stage{0},Stage{1}}){
+        assert(!open(&stage,2,owner,choices));
+        assert(owner==1 && choices.size()==2);
+    }
+    Stage valid{3};
+    assert(open(&valid,2,owner,choices) && choices.empty() && owner==0);
+}
+}
+namespace editor_focus {
+struct Panel {
+    struct Row {string annotations;vector<char> annotBuf;};
+    vector<Row> _entries;
+    int _hoveredIndex=0, writes=0;
+    bool _editingAnnotation=true;
+    void OnAnnotationSave(Row& row){assert(&row==&_entries.front());++writes;}
+    void FinishAnnotationEdit();
+    void skipCard(){
+        int hoveredRowIndex=-1;
+''' + between(read('src/Thread/Interface/Elements/SceneSelectPanel.cpp'),'            _infoCardY = ImGuiMCP::GetMousePos()', '        if (_hoveredIndex >= 0').split('}',1)[1] + r'''
+''' + between(read('src/Thread/Interface/Elements/SceneSelectPanel.cpp'),'                ImGuiMCP::PopID();\n            } else {', '            }\n            ImGuiMCP::End();').split('else {',1)[1] + r'''
+    }
+};
+''' + function(read('src/Thread/Interface/Elements/SceneSelectPanel.cpp'),'void SceneSelectPanel::FinishAnnotationEdit(').replace('SceneSelectPanel::','Panel::') + r'''
+void test_flush(){
+    Panel p;
+    p._entries.push_back({"old",{'n','e','w',0}});
+    p.skipCard();assert(p.writes==1);p.FinishAnnotationEdit();
+    assert(p.writes==1);
+    p._editingAnnotation=true;p._entries[0].annotations="new";
+    p.FinishAnnotationEdit();assert(p.writes==1);
+    p._editingAnnotation=true;p._entries.clear();
+    p.FinishAnnotationEdit();assert(p.writes==1);
+}
+namespace ImGuiMCP {
+bool active, lost;
+bool IsItemActive(){return active;}
+bool IsItemDeactivatedAfterEdit(){return lost;}
+}
+void test(){
+    for(int action=0;action<3;++action){
+        bool _editingAnnotation=true,keepInfoCardOpen=false;
+        int _hoveredIndex=0, hoveredRowIndex=1, saved=-1;
+''' + between(read('src/Thread/Interface/Elements/SceneSelectPanel.cpp'),'        if (!_editingAnnotation && hoveredRowIndex', '            _infoCardY =') + r'''
+        }
+        int e=_hoveredIndex;
+        assert(e==0);
+        bool submitted=action==0;
+        ImGuiMCP::lost=action==1;
+        ImGuiMCP::active=action==2;
+        auto OnAnnotationSave=[&](int row){saved=row;};
+''' + between(read('src/Thread/Interface/Elements/SceneSelectPanel.cpp'),'                _editingAnnotation = ImGuiMCP::IsItemActive()', '                ImGuiMCP::PopID()') + r'''
+        assert(saved==(action==2 ? -1 : 0));
+        assert(keepInfoCardOpen==(action==2));
+    }
+}
+}
+namespace ui_batch {
+namespace Animation {struct Scene{};}
+struct Counter {
+    int reads=0,depth=0;
+    void lock_shared(){++reads;++depth;}
+    void unlock_shared(){--depth;}
+};
+struct Library {
+    mutable Counter _mScenes;
+    unordered_map<const Animation::Scene*, const int*> scenePackages;
+''' + function(read('src/Registry/Library.h'),'template <typename Visitor>\n        void ReadSceneBatch(') + r'''
+};
+struct Callback {void* UserData;int BufSize;char* Buf;};
+struct Entry {string annotations;vector<char> annotBuf;};
+void test(){
+    Library lib;
+    Animation::Scene a,b;
+    int pack=1;lib.scenePackages[&a]=&pack;
+    vector<const Animation::Scene*> scenes(65,&a);scenes[32]=&b;
+    size_t i=0;
+    lib.ReadSceneBatch(scenes,[&](auto* sc,auto* pkg){
+        assert(lib._mScenes.depth==1 && sc==scenes[i++] && pkg==(sc==&a ? &pack : nullptr));
+    });
+    assert(i==65 && lib._mScenes.reads==3 && !lib._mScenes.depth);
+    Entry e{string(254,'a')+"\xe4\xb8\xad"};
+''' + between(read('src/Thread/Interface/Elements/SceneSelectPanel.cpp'),'                if (e.annotBuf.empty())','                const ImGuiMCP::ImVec2 annotSz').replace('ImGuiMCP::ImGuiInputTextCallbackData','Callback') + r'''
+    assert(e.annotations==e.annotBuf.data());
+    Callback data{&e.annotBuf,1024,e.annotBuf.data()};
+    resize(&data);
+    assert(data.Buf==e.annotBuf.data() && e.annotations==data.Buf && e.annotBuf.size()==1024);
+}
+}
+namespace perf {
+struct Stage {
+    vector<const Stage*> edges;
+    mutable unsigned scans=0;
+    size_t weight=0;
+    const auto& GetTags() const {return *this;}
+    size_t CountTags(int) const {return weight;}
+    bool HasOutgoingEdges() const {return !edges.empty();}
+    bool ForEachOutgoingEdge(auto fn) const {
+        ++scans;
+        for (auto e:edges) if(fn(e)) return true;
+        return false;
+    }
+    vector<const Stage*> GetLongestPath() const;
+};
+''' + function(read('src/Registry/Animation/Stage.cpp'),'std::vector<const Stage*> Stage::GetLongestPath(') + r'''
+namespace Registry {
+using TagData=int;
+struct Library {
+    static Library* GetSingleton(){static Library l;return &l;}
+    void ReadScene(const Stage* s,auto fn){fn(s);}
+};
+}
+struct Random {
+    static inline size_t ticket;
+    template<class T> static T draw(T low,T high){assert(ticket>=low && ticket<=high);return ticket;}
+};
+struct Instance {const Stage* GetActiveScene(){return nullptr;}};
+int pick(const Stage* stage) {
+    int a_tags=0;
+    Instance local;auto instance=&local;
+''' + between(read('src/Papyrus/sslThreadModel.cpp'), '        if (!stage->HasOutgoingEdges())', '    bool CanSelectScene(') + r'''
+void test(){
+    Stage a,b,c,d;
+    a.edges={&b,&c}; b.edges={&d}; c.edges={&d};
+    assert((a.GetLongestPath()==vector<const Stage*>{&a,&b,&d}));
+    assert(d.scans==1);
+    d.edges={&a,&c};
+    assert((a.GetLongestPath()==vector<const Stage*>{&a,&b,&d,&c}));
+    b.weight=2;c.weight=4;
+    for(Random::ticket=0;Random::ticket<8;++Random::ticket)
+        assert(pick(&a)==(Random::ticket<3 ? 0 : 1));
+    Stage empty;assert(pick(&empty)==0);
+    vector<Stage> nodes(121);
+    for(int i=0;i<120;i+=3){
+        nodes[i].edges={&nodes[i+1],&nodes[i+2]};
+        nodes[i+1].edges=nodes[i+2].edges={&nodes[i+3]};
+    }
+    assert(nodes[0].GetLongestPath().size()==81);
+    for(auto& n:nodes) {assert(n.scans==1);n.scans=0;}
+    // A self-loop at the last merge cannot extend a simple path.
+    nodes.resize(25);
+    nodes.back().edges={&nodes.back()};
+    assert(nodes.front().GetLongestPath().size()==17);
+    for(auto& n:nodes) assert(n.scans==1);
+}
+}
+int main(){editor_focus::test_flush();editor_focus::test();guards::test();ui_batch::test();perf::test();permutations::test();stage_order::test();hud_sample::test();nearest_furniture::test();annotations::test();voices::test();graph_test::test();ranking::test();offsets::test();queries::test();}
 '''
+
+panel = read('src/Thread/Interface/Elements/SceneSelectPanel.cpp')
+rebuild = function(panel, 'void SceneSelectPanel::RebuildEntries(')
+for action in [rebuild,function(panel,'void SceneSelectPanel::Close(')]:
+    assert action.index('FinishAnnotationEdit();') < action.index('_entries.clear();')
+assert rebuild.index('_hoveredIndex = -1') < rebuild.index('GetThreadInstance()')
+editor = between(panel, 'ImGuiMCP::PushID(static_cast<const void*>(e.scene))', 'ImGuiMCP::PopID()')
+assert 'InputTextMultiline' in editor
+assert panel.index('OnAnnotationSave(e)') < panel.index('OnSceneSelected(a_hud, *selectedScene)')
 
 thread = read('src/Thread/Thread.cpp')
 for signature in ('void Instance::AdvanceScene(', 'bool Instance::SetActiveScene('):
@@ -513,4 +686,4 @@ with tempfile.TemporaryDirectory(prefix='sexlab-scene-query-tests-') as temp:
         args = ['-std=c++23','-pthread','-o',str(exe)]
     subprocess.run([compiler,*args,str(source)],cwd=temp,check=True)
     subprocess.run([str(exe)],cwd=temp,check=True,timeout=15)
-print('PASS: nearest valid furniture per type, graph loading, partner ranking, concurrent offsets/tags, proxy limits')
+print('PASS: scene batches, annotation buffer, paths, weighted stages, nearest valid furniture per type, graph loading, partner ranking, concurrent offsets/tags, proxy limits')

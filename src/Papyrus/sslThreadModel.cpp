@@ -637,19 +637,22 @@ namespace Papyrus::ThreadModel
             a_vm->TraceStack("No active stage", a_stackID);
             return 0;
         }
+        if (!stage->HasOutgoingEdges())
+            return 0;
         Registry::TagData tags{ a_tags };
-        std::vector<int> weights{};
+        std::vector<size_t> cumulative;
+        size_t total = 0;
         Registry::Library::GetSingleton()->ReadScene(instance->GetActiveScene(), [&](const auto*) {
-            int n = 0;
             stage->ForEachOutgoingEdge([&](const auto* next) {
-                const auto count = next->GetTags().CountTags(tags);
-                weights.resize(weights.size() + count + 1, n++);
+                total += static_cast<size_t>(next->GetTags().CountTags(tags)) + 1;
+                cumulative.push_back(total);
                 return false;
             });
         });
-        if (weights.empty())
+        if (!total)
             return 0;
-        return Random::draw(weights);
+        const auto roll = Random::draw<size_t>(0, total - 1);
+        return static_cast<int>(std::ranges::upper_bound(cumulative, roll) - cumulative.begin());
     }
 
     bool CanSelectScene(QUESTARGS, RE::BSFixedString a_sceneid)

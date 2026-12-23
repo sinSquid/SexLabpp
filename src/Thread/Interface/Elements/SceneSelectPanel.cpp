@@ -17,6 +17,7 @@ namespace Thread::Interface
 
     void SceneSelectPanel::Close()
     {
+        FinishAnnotationEdit();
         _entries.clear();
         _filteredIndices.clear();
         _hoveredIndex = -1;
@@ -39,29 +40,39 @@ namespace Thread::Interface
         _hoveredIndex = -1;
     }
 
-    void SceneSelectPanel::SceneEntry::RefreshTags()
+    void SceneSelectPanel::SceneEntry::RefreshTagsLocked()
     {
         tags.clear();
         annotations.clear();
-        Registry::Library::GetSingleton()->ReadScene(scene, [&](const auto* current) {
-            for (const auto& tag : current->GetTags().AsVector()) {
-                if (!tags.empty())
-                    tags += ", ";
-                tags += tag.c_str();
-            }
-            for (const auto& annotation : current->GetTags().GetAnnotations()) {
-                if (!annotations.empty())
-                    annotations += ", ";
-                annotations += annotation.c_str();
-            }
-        });
-        std::snprintf(annotBuf, sizeof(annotBuf), "%s", annotations.c_str());
+        for (const auto& tag : scene->GetTags().AsVector()) {
+            if (!tags.empty())
+                tags += ", ";
+            tags += tag.c_str();
+        }
+        for (const auto& annotation : scene->GetTags().GetAnnotations()) {
+            if (!annotations.empty())
+                annotations += ", ";
+            annotations += annotation.c_str();
+        }
+        annotBuf.clear();
+    }
+
+    void SceneSelectPanel::FinishAnnotationEdit()
+    {
+        if (!_editingAnnotation)
+            return;
+        _editingAnnotation = false;
+        if (_hoveredIndex < 0 || static_cast<size_t>(_hoveredIndex) >= _entries.size())
+            return;
+        auto& entry = _entries[_hoveredIndex];
+        if (!entry.annotBuf.empty() && entry.annotations != entry.annotBuf.data())
+            OnAnnotationSave(entry);
     }
 
     void SceneSelectPanel::OnAnnotationSave(SceneEntry& e)
     {
         const std::string trimmed = [&] {
-            std::string s{ e.annotBuf };
+            std::string s{ e.annotBuf.data() };
             const auto lo = s.find_first_not_of(" \t\r\n");
             if (lo == std::string::npos)
                 return std::string{};
@@ -89,13 +100,15 @@ namespace Thread::Interface
                 scene->GetTags().AddAnnotation(annotation);
             return true;
         });
-        e.RefreshTags();
+        Registry::Library::GetSingleton()->ReadScene(e.scene, [&](const auto*) { e.RefreshTagsLocked(); });
         RebuildFilter(true);
     }
 
     void SceneSelectPanel::RebuildEntries(SceneHUD& a_hud)
     {
+        FinishAnnotationEdit();
         _entries.clear();
+        _hoveredIndex = -1;
         auto inst = a_hud.GetThreadInstance();
         if (!inst)
             return;
@@ -104,19 +117,18 @@ namespace Thread::Interface
 
         const auto scenes = inst->GetThreadScenes();
         _entries.reserve(scenes.size());
-        for (const auto* sc : scenes) {
-            SceneEntry e;
+        lib->ReadSceneBatch(scenes, [&](const auto* sc, const auto* pkg) {
+            auto& e = _entries.emplace_back();
             e.scene = sc;
             e.id = sc->GetId().c_str();
             e.name = sc->GetName();
             e.isActive = (sc == active);
-            if (const auto* pkg = lib->GetPackageFromScene(sc)) {
+            if (pkg) {
                 e.packageName = pkg->GetName().c_str();
                 e.author = pkg->GetAuthor().c_str();
             }
-            e.RefreshTags();
-            _entries.push_back(std::move(e));
-        }
+            e.RefreshTagsLocked();
+        });
 
         std::ranges::sort(_entries, [](const SceneEntry& a, const SceneEntry& b) {
             if (a.isActive != b.isActive)
@@ -246,9 +258,6 @@ namespace Thread::Interface
         ImGuiMCP::PopStyleColor(4);
         ImGuiMCP::PopStyleVar();
 
-        if (selectedScene)
-            OnSceneSelected(a_hud, *selectedScene);
-
         ImGuiMCP::Dummy(ImGuiMCP::ImVec2{ 0.0f, scale.Px(8.0f) });
 
         // ── Search Section with padding
@@ -265,7 +274,8 @@ namespace Thread::Interface
         if (ImGuiMCP::InputTextWithHint("##slpp_smmSearch", "Tag or scene name...",
                 _searchBuffer, sizeof(_searchBuffer))) {
             RebuildFilter(false);
-            _hoveredIndex = -1;
+            if (!_editingAnnotation)
+                _hoveredIndex = -1;
         }
 
         const bool searchInputHasFocus = ImGuiMCP::IsItemFocused();
@@ -277,7 +287,8 @@ namespace Thread::Interface
             ImGuiMCP::IsKeyPressed(ImGuiMCP::ImGuiKey_Escape, false)) {
             _searchBuffer[0] = '\0';
             RebuildFilter(false);
-            _hoveredIndex = -1;
+            if (!_editingAnnotation)
+                _hoveredIndex = -1;
         }
 
         ImGuiMCP::SetWindowFontScale(1.0f);
@@ -285,7 +296,8 @@ namespace Thread::Interface
         ImGuiMCP::End();
 
         // ── Info card, retained while hovering it or editing annotations
-        if (hoveredRowIndex >= 0) {
+        // Submit the previous editor once more so it can receive focus loss.
+        if (!_editingAnnotation && hoveredRowIndex >= 0) {
             _hoveredIndex = hoveredRowIndex;
             _infoCardY = ImGuiMCP::GetMousePos().y - scale.Px(40.0f);
         }
@@ -351,24 +363,41 @@ namespace Thread::Interface
                 ImGuiMCP::TextColored(UI::Theme::ToVec4(UI::Theme::Color.textSecondary), "ANNOTATIONS");
                 SetWindowFontSize(rowFont);
                 const float fieldW = cardW - scale.Px(12.0f);
+                if (e.annotBuf.empty()) {
+                    e.annotBuf.assign(e.annotations.begin(), e.annotations.end());
+                    e.annotBuf.push_back('\0');
+                }
+                const auto resize = [](ImGuiMCP::ImGuiInputTextCallbackData* data) {
+                    auto& buffer = *static_cast<std::vector<char>*>(data->UserData);
+                    buffer.resize(static_cast<size_t>(data->BufSize));
+                    data->Buf = buffer.data();
+                    return 0;
+                };
                 const ImGuiMCP::ImVec2 annotSz{ fieldW,
-                    std::clamp(ImGuiMCP::CalcTextSize(e.annotBuf, nullptr, false, fieldW).y + scale.Px(10.0f),
+                    std::clamp(ImGuiMCP::CalcTextSize(e.annotBuf.data(), nullptr, false, fieldW).y + scale.Px(10.0f),
                         scale.Px(26.0f), scale.Px(60.0f)) };
 
                 const float annotCenterX = (cardW - fieldW) * 0.5f;
                 ImGuiMCP::SetCursorPosX(annotCenterX);
-                if (ImGuiMCP::InputTextMultiline("##slpp_annot", e.annotBuf, sizeof(e.annotBuf), annotSz,
-                        ImGuiMCP::ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    OnAnnotationSave(e);  // Save on Enter
-                } else if (ImGuiMCP::IsItemDeactivatedAfterEdit()) {
-                    OnAnnotationSave(e);  // Save on focus loss
-                }
-                keepInfoCardOpen |= ImGuiMCP::IsItemActive();
+                ImGuiMCP::PushID(static_cast<const void*>(e.scene));
+                const bool submitted = ImGuiMCP::InputTextMultiline("##slpp_annot", e.annotBuf.data(), e.annotBuf.size(), annotSz,
+                        ImGuiMCP::ImGuiInputTextFlags_EnterReturnsTrue | ImGuiMCP::ImGuiInputTextFlags_CallbackResize, resize, &e.annotBuf);
+                _editingAnnotation = ImGuiMCP::IsItemActive();
+                if (submitted || ImGuiMCP::IsItemDeactivatedAfterEdit())
+                    OnAnnotationSave(e);
+                keepInfoCardOpen |= _editingAnnotation;
+                ImGuiMCP::PopID();
+            } else {
+                // A clipped editor cannot deliver its deactivation event.
+                FinishAnnotationEdit();
             }
             ImGuiMCP::End();
         }
         bool isHoveringList = ImGuiMCP::IsWindowHovered(ImGuiMCP::ImGuiHoveredFlags_RootAndChildWindows);
-        if (!keepInfoCardOpen && !isHoveringList) {
+        if (selectedScene) {
+            FinishAnnotationEdit();
+            OnSceneSelected(a_hud, *selectedScene);
+        } else if (!keepInfoCardOpen && !isHoveringList) {
             _hoveredIndex = -1;
         }
     }

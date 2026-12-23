@@ -414,21 +414,37 @@ endfunction
 
 string[] function GetAllTags(int ActorCount = -1, bool IgnoreDisabled = true)
   SyncBackEnd()
-  IgnoreDisabled = !IgnoreDisabled
-  string[] Output
   Alias[] aliases = GetAliases()
-  int i = Slotted
-  If (i > aliases.Length)
-    i = aliases.Length
+  int limit = Slotted
+  If (limit > aliases.Length)
+    limit = aliases.Length
   EndIf
-  while i
-    i -= 1
-    sslBaseAnimation tmp = aliases[i] as sslBaseAnimation
-    if tmp && (IgnoreDisabled || tmp.Enabled) && (ActorCount == -1 || tmp.PositionCount == ActorCount)
+  string[] Output = CollectSlotTags(aliases, 0, limit, ActorCount, IgnoreDisabled)
+  return PapyrusUtil.RemoveString(PapyrusUtil.SortStringArray(Output), "")
+endFunction
+
+; Merge small runs in descending slot order to avoid recopying the full prefix per slot.
+string[] function CollectSlotTags(Alias[] aliases, int first, int last, int ActorCount, bool IgnoreDisabled)
+  if last - first > 16
+    int middle = first + ((last - first) / 2)
+    string[] upper = CollectSlotTags(aliases, middle, last, ActorCount, IgnoreDisabled)
+    string[] lower = CollectSlotTags(aliases, first, middle, ActorCount, IgnoreDisabled)
+    if !upper.Length
+      return lower
+    elseif !lower.Length
+      return upper
+    endIf
+    return PapyrusUtil.MergeStringArray(upper, lower, true)
+  endIf
+  string[] Output
+  while last > first
+    last -= 1
+    sslBaseAnimation tmp = aliases[last] as sslBaseAnimation
+    if tmp && (!IgnoreDisabled || tmp.Enabled) && (ActorCount == -1 || tmp.PositionCount == ActorCount)
       Output = PapyrusUtil.MergeStringArray(Output, tmp.GetRawTags(), true)
     endIf
   endwhile
-  return PapyrusUtil.RemoveString(PapyrusUtil.SortStringArray(Output), "")
+  return Output
 endFunction
 
 ; ------------------------------------------------------- ;
@@ -473,10 +489,12 @@ endFunction
 ; ------------------------------------------------------- ;
 
 int function PageCount(int perpage = 125)
-  return ((Slotted as float / perpage as float) as int) + 1
+  perpage = PapyrusUtil.ClampInt(perpage, 1, 128)
+  return (Slotted + perpage - 1) / perpage
 endFunction
 
 int function FindPage(string Registrar, int perpage = 125)
+  perpage = PapyrusUtil.ClampInt(perpage, 1, 128)
   int i = FindByRegistrar(Registrar)
   if i != -1
     return ((i as float / perpage as float) as int) + 1

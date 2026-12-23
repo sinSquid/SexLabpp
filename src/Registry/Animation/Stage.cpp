@@ -1,6 +1,7 @@
 ﻿#include "Stage.h"
 
 #include <queue>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "Registry/Animation/Legacy/Animation.h"
@@ -101,27 +102,65 @@ namespace Registry::Animation
 
     std::vector<const Stage*> Stage::GetLongestPath() const
     {
-        std::unordered_set<const Stage*> inPath{};
-        const auto visit = [&](this auto&& self, const Stage* stage) -> std::vector<const Stage*> {
-            if (!inPath.insert(stage).second) {
-                return {};
-            }
+        // A zero length marks a node on the current DFS stack.
+        struct Suffix
+        {
+            size_t length{};
+            const Stage* next{};
+        };
+        std::unordered_map<const Stage*, Suffix> memo;
+        const auto measure = [&](this auto&& self, const Stage* stage) -> size_t {
+            auto [it, inserted] = memo.try_emplace(stage);
+            if (!inserted)
+                return it->second.length;
 
-            std::vector<const Stage*> longestPath{ stage };
-            stage->ForEachOutgoingEdge([&](const auto* next) {
-                const auto path = self(next);
-                if (path.size() + 1 > longestPath.size()) {
-                    longestPath.clear();
-                    longestPath.reserve(path.size() + 1);
-                    longestPath.push_back(stage);
-                    longestPath.append_range(path);
+            auto& suffix = it->second;  // references survive a rehash
+            size_t best = 1;
+            const bool cycle = stage->ForEachOutgoingEdge([&](const Stage* next) {
+                // Self-loops never extend a simple path and need no cyclic fallback.
+                if (next == stage)
+                    return false;
+                const auto length = self(next);
+                if (!length)
+                    return true;
+                if (length + 1 > best) {
+                    best = length + 1;
+                    suffix.next = next;
                 }
                 return false;
             });
-            inPath.erase(stage);
-            return longestPath;
+            if (cycle)
+                return 0;
+            suffix.length = best;
+            return best;
         };
-        return visit(this);
+
+        std::vector<const Stage*> result;
+        if (const auto length = measure(this)) {
+            result.reserve(length);
+            for (auto* stage = this; stage; stage = memo.at(stage).next)
+                result.push_back(stage);
+            return result;
+        }
+
+        // Cyclic graphs require path-local membership. Keep the first longest path.
+        std::vector<const Stage*> path;
+        std::unordered_set<const Stage*> inPath;
+        const auto visit = [&](this auto&& self, const Stage* stage) -> void {
+            if (!inPath.insert(stage).second)
+                return;
+            path.push_back(stage);
+            if (path.size() > result.size())
+                result = path;
+            stage->ForEachOutgoingEdge([&](const Stage* next) {
+                self(next);
+                return false;
+            });
+            path.pop_back();
+            inPath.erase(stage);
+        };
+        visit(this);
+        return result;
     }
 
     std::vector<const Stage*> Stage::GetShortestPath() const

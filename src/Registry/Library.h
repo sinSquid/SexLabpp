@@ -1,6 +1,7 @@
 #pragma once
 
 #include <shared_mutex>
+#include <span>
 
 #include "Animation/AnimPack.h"
 #include "Define/Expression.h"
@@ -86,6 +87,21 @@ namespace Registry
         _NODISCARD size_t GetSceneCount() const;
         bool ReadScene(const RE::BSFixedString& a_id, const std::function<void(const Animation::Scene*)>& a_func) const;
         void ReadScene(const Animation::Scene* a_scene, const std::function<void(const Animation::Scene*)>& a_func) const;
+
+        // Bound the time writers wait. Visitors must not re-enter the registry.
+        template <typename Visitor>
+        void ReadSceneBatch(std::span<const Animation::Scene* const> batch, Visitor&& visit) const
+        {
+            while (!batch.empty()) {
+                const auto chunk = batch.first(std::min<size_t>(32, batch.size()));
+                const std::shared_lock lock{ _mScenes };
+                for (const auto* scene : chunk) {
+                    const auto it = scenePackages.find(scene);
+                    visit(scene, it == scenePackages.end() ? nullptr : it->second);
+                }
+                batch = batch.subspan(chunk.size());
+            }
+        }
 
         bool EditScene(const RE::BSFixedString& a_id, const std::function<void(Animation::Scene*)>& a_func);
         // nullopt means the ID was absent; false means the callback made no change.
