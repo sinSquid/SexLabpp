@@ -18,15 +18,15 @@ namespace Registry
         SetScale(a_actor, { a_actor }, a_absolutescale);
     }
 
-    void Scale::SetScale(RE::Actor* a_actor, RaceKey a_racekey, float a_absolutescale)
+    bool Scale::SetScale(RE::Actor* a_actor, RaceKey a_racekey, float a_absolutescale)
     {
         assert(a_actor && a_absolutescale > 0.0f);
         if (Settings::bDisableScale) {
-            return;
+            return false;
         } else if (!transformInterface) {
             logger::error("Missing interface, scaling disabled");
             Settings::bDisableScale = true;
-            return;
+            return false;
         }
         switch (a_racekey) {
         case RaceKey::AshHopper:
@@ -69,7 +69,7 @@ namespace Registry
         float basescale = GetScale(a_actor);
         if (std::abs(basescale - a_absolutescale) < 0.03) {
             logger::info("Attempted Node Transform to Actor = {:X}, Scale = {} -> {}", a_actor->GetFormID(), basescale, a_absolutescale);
-            return;
+            return false;
         }
 
         const auto base = a_actor->GetActorBase();
@@ -105,6 +105,7 @@ namespace Registry
             modernInterface->AddNodeTransformScale(a_actor, false, female, basenode, namekey, scale);
             modernInterface->UpdateNodeTransforms(a_actor, false, female, basenode);
         }
+        return true;
     }
 
     void Scale::RemoveScale(RE::Actor* a_actor)

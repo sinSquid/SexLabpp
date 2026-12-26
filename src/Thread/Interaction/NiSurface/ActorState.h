@@ -77,14 +77,16 @@ namespace Thread::Interaction::NiSurface
             bool DetectVaginalContact(const Frame& a_partner);
             bool DetectVaginalLimb(const Frame& a_partner);
             bool DetectKissing(const Frame& a_partner);
-            bool DetectToeSucking(const Frame& a_partner);
+            bool DetectToeSucking(const Frame& a_partner, const RE::NiPoint3& a_left, const RE::NiPoint3& a_right);
             bool DetectAnimObjectFace(const Frame& a_partner);
 
             std::optional<RE::NiPoint3> GetMouthCenter() const;
             std::optional<RE::NiPoint3> GetThroatPoint() const;
 
             ActorState& state;
-            ObjectBound headBounds;
+            ObjectBound::Sample headSample;
+            mutable std::optional<ObjectBound> projectedHead;
+            bool IsInsideHead(const RE::NiPoint3& a_point) const;
             mutable std::optional<RE::NiPoint3> throatPoint;
             mutable std::optional<RE::NiPoint3> fallbackMouth;
             std::optional<OpeningShape> mouthOpening;

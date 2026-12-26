@@ -624,7 +624,7 @@ namespace Papyrus::SexLabRegistry
                 a_vm->TraceStack("Invalid stage id", a_stackID);
                 return false;
             }
-            return stage->GetTags().AddAnnotation(a_tag);
+            return stage->AddAnnotation(a_tag);
         });
     }
 
@@ -636,7 +636,7 @@ namespace Papyrus::SexLabRegistry
                 a_vm->TraceStack("Invalid stage id", a_stackID);
                 return false;
             }
-            return stage->GetTags().RemoveAnnotation(a_tag);
+            return stage->RemoveAnnotation(a_tag);
         });
     }
 

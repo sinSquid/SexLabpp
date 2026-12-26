@@ -37,6 +37,7 @@ code = r'''
 #include <cstdint>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <shared_mutex>
 #include <span>
 #include <string>
@@ -88,6 +89,7 @@ struct Scene {string id; bool enabled,hidden,matches; bool IsEnabled()const{retu
 }
 struct Instance{
     vector<vector<const Registry::Animation::Scene*>> scenes;const Registry::Animation::Scene* activeScene;
+    mutable optional<size_t> activePoolIndex;
     span<const Registry::Animation::Scene* const> GetThreadScenes()const;
 };
 ''' + function(source('src/Thread/Thread.cpp'),'std::span<const Registry::Animation::Scene* const> Instance::GetThreadScenes()') + r'''
@@ -121,7 +123,10 @@ int main(){
     check_filter(); snapshot_test::check(); query::check();
     Registry::Animation::Scene a,b;Instance i{{{&a,&b,&a},{&b}},&a};
     auto list=i.GetThreadScenes();assert(list.size()==3&&list.data()==i.scenes[0].data());
-    i.activeScene=nullptr;assert(i.GetThreadScenes().empty());
+    assert(*i.activePoolIndex==0 && i.GetThreadScenes().data()==list.data());
+    i.activeScene=&b;i.activePoolIndex.reset();assert(i.GetThreadScenes().data()==list.data());
+    i.activeScene=nullptr;i.activePoolIndex.reset();assert(i.GetThreadScenes().empty());
+    assert(*i.activePoolIndex==i.scenes.size() && i.GetThreadScenes().empty());
 }
 '''
 with tempfile.TemporaryDirectory(prefix='pplus-query-and-ui-') as tmp:

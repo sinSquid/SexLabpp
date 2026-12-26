@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <type_traits>
@@ -46,7 +47,10 @@ namespace Registry::Animation
         _NODISCARD bool HasOutgoingEdges() const;
         _NODISCARD size_t GetNumOutgoingEdges() const;
 
-        _NODISCARD auto&& GetTags(this auto&& self) { return self.tags; }
+        _NODISCARD const TagData& GetTags() const { return tags; }
+        _NODISCARD uint16_t GetSimilarityMask() const;
+        bool AddAnnotation(const RE::BSFixedString& a_tag);
+        bool RemoveAnnotation(const RE::BSFixedString& a_tag);
         _NODISCARD float GetFixedDuration() const { return fixedDuration; }
         _NODISCARD std::string_view GetNavigationText() const { return navigationText; }
 
@@ -63,6 +67,9 @@ namespace Registry::Animation
 
         TagData tags{};
         float fixedDuration{ 0.0f };
+        // Tag mutations hold the registry write lock. Concurrent readers can fill the same mask.
+        static constexpr uint16_t invalidMask = 0x8000;
+        mutable std::atomic<uint16_t> similarityMask{ invalidMask };
         std::string navigationText{ "" };
     };
 }

@@ -73,7 +73,7 @@ class NativeReviewRepairs(unittest.TestCase):
         self.assertAlmostEqual(math.degrees(math.radians(180.0)) % 360, 180.0)
 
     def test_world_bounds_consider_every_corner(self):
-        text = body('src/Registry/Util/RayCast/ObjectBound.cpp', 'std::optional<ObjectBound> ObjectBound::MakeBoundingBox(')
+        text = body('src/Registry/Util/RayCast/ObjectBound.cpp', 'ObjectBound ObjectBound::Sample::Project(')
         self.assertIn('glm::eulerAngleXYZ(bound.rotation.x', text)
         self.assertIn('const auto minimum = glm::min(a, b)', text)
         self.assertIn('const auto maximum = glm::max(a, b)', text)
@@ -113,7 +113,7 @@ class NativeReviewRepairs(unittest.TestCase):
         self.assertIn('_basetags &= otherBase;', intersect)
 
     def test_scene_lookup_hashes_only_supported_fragment_counts(self):
-        lookup = body('src/Registry/Library.cpp', 'Library::LookupScenes(')
+        lookup = body('src/Registry/Library.cpp', 'Library::LookupScenesMatching(')
         hash_at = lookup.index('ActorFragment::MakeFragmentHash(')
         self.assertRegex(lookup[:hash_at], r'if \(fragments.empty\(\)\)\s*return \{\};')
         self.assertRegex(lookup[:hash_at], r'if \(fragments.size\(\) == ActorFragment::MAX_ACTOR_COUNT\)\s*return \{\};')

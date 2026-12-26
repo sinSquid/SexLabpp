@@ -23,7 +23,7 @@ namespace Registry
       public:
         float GetScale(RE::TESObjectREFR* a_reference);
         void SetScale(RE::Actor* a_reference, float a_absolutescale);
-        void SetScale(RE::Actor* a_reference, RaceKey a_racekey, float a_absolutescale);
+        bool SetScale(RE::Actor* a_reference, RaceKey a_racekey, float a_absolutescale);
         void RemoveScale(RE::Actor* a_reference);
 
       private:

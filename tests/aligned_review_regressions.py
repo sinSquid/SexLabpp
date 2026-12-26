@@ -32,6 +32,8 @@ code = r'''
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <span>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <ranges>
@@ -43,7 +45,11 @@ code = r'''
 #include <unordered_map>
 #include <vector>
 namespace fs = std::filesystem;
+namespace Util {
+    std::vector<int> StringSplit(const std::string& s, const char*) { assert(s.empty()); return {}; }
+}
 namespace logger {
+    template<class... Args> void debug(Args&&...) {}
     template<class... Args> void warn(Args&&...) {}
     template<class... Args> void error(Args&&...) {}
     template<class... Args> void info(Args&&...) {}
@@ -129,7 +135,7 @@ namespace RE {
     struct hkbClipGenerator : GraphNode {
         hkbClipGenerator() = default;
         hkbClipGenerator(float speed, hkbClipGenerator* control) : playbackSpeed(speed), animationControl(control) {}
-        float playbackSpeed{1.0f};
+        float playbackSpeed{1.0f},startTime{},localTime{},time{};
         hkbClipGenerator* animationControl{};
     };
     struct BSSynchronizedClipGenerator : GraphNode {
@@ -138,6 +144,7 @@ namespace RE {
     };
     struct hkbNodeInfo { GraphNode* nodeClone; };
     template<class T> using hkArray = std::vector<T>;
+    using NodeList=hkArray<hkbNodeInfo>;
     struct BehaviorGraph { hkArray<hkbNodeInfo>* activeNodes{}; };
     struct BShkbAnimationGraph { BehaviorGraph* behaviorGraph{}; };
     struct BSAnimationGraphManager {
@@ -178,6 +185,8 @@ namespace Registry {
     };
     struct Scene {
         const char* id;
+        const char* GetId() const { return id; }
+        bool HasAssignment(const std::vector<ActorFragment>& p) const {return !FindAssignments(p,true).empty();}
         const char* name{"test"};
         int score{};
         bool needsFurniture{};
@@ -190,6 +199,9 @@ namespace Registry {
     };
     struct Library {
         std::vector<const Scene*> first, second;
+        void FilterSceneTags(std::vector<const Scene*>&,int) const {assert(false);}
+        std::vector<const Scene*> LookupScenesMatching(const std::vector<RE::Actor*>&,int,
+            const std::vector<RE::Actor*>&,const std::vector<int>&)const {assert(false);return {};}
         static Library* GetSingleton() { static Library library; return &library; }
         std::vector<const Scene*> LookupScenes(const std::vector<RE::Actor*>& actors,
             const std::vector<int>&, const std::vector<RE::Actor*>& subs) const {
@@ -202,6 +214,7 @@ namespace Random {
     template<class T> auto draw(const T& entries) { assert(!entries.empty()); return entries.front(); }
 }
 
+size_t SceneGraphIndex(RE::Actor*,size_t active){return active;}
 struct Instance {
     enum SceneType { Primary, LeadIn, Custom, Total };
     enum class FurniturePreference { Disallow, Allow };
@@ -215,18 +228,23 @@ struct Instance {
     RE::TESQuest* linkedQst{};
     uint64_t setupTicket{};
     SceneMapping scenes;
+    std::optional<int> sceneQuery;
+    std::string sceneQueryTags;
+    std::set<std::string> requestedSceneIDs;
     struct Position { Registry::ActorFragment data; bool playbackSpeedPending{}; };
     std::vector<Position> positions;
     float animationPlaybackSpeed{1.0f};
-    struct Pending { bool playbackHeld; RE::hkbClipGenerator* observedGenerator; };
-    std::vector<Pending> pendingAnimations;
-    struct ActiveClip { const RE::hkbClipGenerator* generator; std::string animationName; float localTime, weight; };
+    bool speedRetryPending{};
+    struct ActiveClip { const RE::hkbClipGenerator* generator; std::string animationName; float localTime, weight; int32_t nodeIndex{}; };
     struct PendingAnimation {
         RE::Actor* actor;
         std::vector<ActiveClip> previousClips, observedClips, currentClips;
         const RE::hkbClipGenerator* observedGenerator{};
+        int32_t observedNode{};
         bool playbackHeld{};
     };
+    std::vector<PendingAnimation> pendingAnimations;
+    bool ReleaseAnimations();
     std::vector<ActiveClip> sample;
     bool graphAvailable{true};
     bool GetActiveClips(RE::Actor*, std::vector<ActiveClip>& out) {
@@ -263,6 +281,9 @@ for path, signature in (
     ('src/Thread/Thread.cpp', 'void Instance::FailSetup('),
     ('src/Thread/ThreadCtor.cpp', 'std::vector<Registry::ActorFragment> Instance::InitializeScenes('),
     ('src/Thread/ThreadCtor.cpp', 'void Instance::FinalizeInstanceMake('),
+    ('src/Thread/ThreadAnimation.cpp', 'RE::hkbClipGenerator* GetNodeClip('),
+    ('src/Thread/ThreadAnimation.cpp', 'RE::hkbClipGenerator* FindObservedClip('),
+    ('src/Thread/ThreadAnimation.cpp', 'bool Instance::ReleaseAnimations('),
     ('src/Thread/ThreadAnimation.cpp', 'void Instance::SetAnimationPlaybackSpeed('),
     ('src/Thread/ThreadAnimation.cpp', 'void Instance::CheckPlaybackProgress('),
 ):
@@ -417,7 +438,7 @@ void testPlaybackGraphBounds() {
     ready.manager->graphs.push_back(std::make_unique<RE::BShkbAnimationGraph>(&behavior));
     Instance instance;
     instance.positions = {{{&empty}}, {{&pastEnd}}, {{&ready}}};
-    instance.pendingAnimations.push_back({true, &held});
+    instance.pendingAnimations.push_back({&ready,{},{},{},&held,1,true});
     instance.SetAnimationPlaybackSpeed(1.75f);
     assert(playing.playbackSpeed == 1.75f && control.playbackSpeed == 1.75f);
     assert(held.playbackSpeed == 0.0f);
@@ -426,16 +447,48 @@ void testPlaybackGraphBounds() {
     RE::hkbClipGenerator recoveredDirect, recoveredControl, recovered{1.0f, &recoveredControl}, recoveredHeld;
     RE::BSSynchronizedClipGenerator wrapped{&recovered}, wrappedHeld{&recoveredHeld};
     RE::hkArray<RE::hkbNodeInfo> recoveredNodes{{&recoveredDirect}, {&wrapped}, {&wrappedHeld}};
+    Instance::PendingAnimation observation{&pastEnd,{},{},{},&recovered,1,true};
+    assert(FindObservedClip(recoveredNodes,observation)==&recovered);
+    std::swap(recoveredNodes[1],recoveredNodes[2]);
+    assert(FindObservedClip(recoveredNodes,observation)==&recovered);
+    observation.observedNode=7;observation.observedGenerator=&recoveredDirect;
+    assert(FindObservedClip(recoveredNodes,observation)==&recoveredDirect);
+    observation.observedNode=0;observation.observedGenerator=&playing;
+    assert(!FindObservedClip(recoveredNodes,observation));
     RE::BehaviorGraph recoveredBehavior{&recoveredNodes};
     pastEnd.manager->graphs.front()->behaviorGraph = &recoveredBehavior;
     pastEnd.manager->runtime.activeGraph = 0;
-    instance.pendingAnimations.push_back({true, &recoveredHeld});
+    instance.pendingAnimations.push_back({&pastEnd,{},{},{},&recoveredHeld,2,true});
     control.playbackSpeed = 1.5f;
     instance.SetAnimationPlaybackSpeed(1.75f);
     assert(recoveredDirect.playbackSpeed == 1.75f && recovered.playbackSpeed == 1.75f);
     assert(recoveredControl.playbackSpeed == 1.75f && recoveredHeld.playbackSpeed == 0.0f);
     assert(!instance.positions[1].playbackSpeedPending);
     assert(control.playbackSpeed == 1.5f && held.playbackSpeed == 0.0f);
+    assert(instance.speedRetryPending);
+    empty.manager=ready.manager;
+    instance.SetAnimationPlaybackSpeed(1.75f);
+    assert(!instance.speedRetryPending && control.playbackSpeed==1.75f);
+    control.playbackSpeed=1.5f;
+    instance.SetAnimationPlaybackSpeed(1.75f);
+    assert(control.playbackSpeed==1.5f);
+    assert(instance.ReleaseAnimations());
+    assert(held.playbackSpeed==1.75f && recoveredHeld.playbackSpeed==1.75f);
+    recoveredBehavior.activeNodes=nullptr;
+    held.playbackSpeed=0;
+    assert(!instance.ReleaseAnimations() && held.playbackSpeed==1.75f);
+    recoveredBehavior.activeNodes=&recoveredNodes;
+    wrappedHeld.clipGenerator=nullptr;
+    assert(!instance.ReleaseAnimations());
+    wrappedHeld.clipGenerator=&recoveredHeld;
+    pastEnd.manager->runtime.activeGraph=1;
+    assert(!instance.ReleaseAnimations());
+    pastEnd.manager->runtime.activeGraph=0;
+    assert(instance.ReleaseAnimations());
+    pastEnd.manager.reset();
+    assert(!instance.ReleaseAnimations());
+    instance.pendingAnimations.clear();
+    assert(!instance.ReleaseAnimations());
 }
 
 int main() {

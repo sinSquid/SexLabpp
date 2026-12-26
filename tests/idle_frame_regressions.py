@@ -31,7 +31,10 @@ for suffix in ("Shaft", "Vaginal", "General"):
     method = "Detect" + suffix + "Interactions("
     assert manager.count(method) == 2
     assert "LockState()" not in function(manager, "void Scene::" + method)
-assert "LockState()" in function(manager, "void Scene::UpdateInteractions(")
+frame = function(manager, "void Manager::OnFrameUpdate(")
+assert frame.index("Instance::LockState()") < frame.index("scene->UpdateInteractions(")
+assert "LockState()" not in function(manager, "void Scene::UpdateInteractions(")
+assert manager.count("->UpdateInteractions(") == 1
 
 code = r"""
 #include <algorithm>

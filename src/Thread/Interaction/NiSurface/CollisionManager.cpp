@@ -48,7 +48,7 @@ namespace Thread::Interaction::NiSurface
 
     void Scene::UpdateInteractions(float a_delta, bool a_drawCollision)
     {
-        const auto stateLock = Instance::LockState();
+        // Private entry point. Manager::OnFrameUpdate holds the instance state lock for the frame.
         std::unique_lock lock{ _mutex, std::defer_lock };
         if (!lock.try_lock()) {
             return;
@@ -185,7 +185,7 @@ namespace Thread::Interaction::NiSurface
 
     void Scene::DetectVaginalInteractions(std::vector<ActorState::Frame>& a_frames, const ActorState::Frame& a_source)
     {
-        if (a_source.state.sex.any(Registry::Sex::Male)) {
+        if (!a_source.vaginalOpening || a_source.state.sex.any(Registry::Sex::Male)) {
             return;
         }
         for (auto& target : a_frames) {
@@ -199,12 +199,19 @@ namespace Thread::Interaction::NiSurface
 
     void Scene::DetectGeneralInteractions(std::vector<ActorState::Frame>& a_frames, const ActorState::Frame& a_source)
     {
+        const auto& geometry = a_source.state.geometry;
+        const bool hasToes = geometry.leftToe && geometry.rightToe;
+        bool objectLoaded = false;
+        if (geometry.animObjectA || geometry.animObjectB || geometry.animObjectRight || geometry.animObjectLeft)
+            a_source.state.actor->GetGraphVariableBool("bAnimObjectLoaded", objectLoaded);
         for (auto& target : a_frames) {
             if (a_source != target) {
                 target.DetectKissing(a_source);
             }
-            target.DetectToeSucking(a_source);
-            target.DetectAnimObjectFace(a_source);
+            if (hasToes)
+                target.DetectToeSucking(a_source, geometry.leftToe->world.translate, geometry.rightToe->world.translate);
+            if (objectLoaded)
+                target.DetectAnimObjectFace(a_source);
         }
     }
 

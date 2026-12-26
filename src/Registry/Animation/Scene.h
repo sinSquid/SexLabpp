@@ -6,6 +6,8 @@
 #include "Registry/Define/Furniture.h"
 #include "Stage.h"
 
+namespace Registry { class Library; }
+
 namespace Registry::Animation
 {
     namespace Legacy
@@ -21,6 +23,7 @@ namespace Registry::Animation
         _NODISCARD const RE::BSFixedString& GetId() const { return id; }
         _NODISCARD const std::string& GetName() const { return name; }
 
+        _NODISCARD uint64_t GetLastEditRevision() const { return lastEditRevision.load(std::memory_order_relaxed); }
         _NODISCARD bool IsEnabled() const { return isEnabled; }
         _NODISCARD bool IsPrivate() const { return isPrivate; }
         _NODISCARD bool HasCreatures() const;
@@ -120,6 +123,8 @@ namespace Registry::Animation
 
       private:
         RE::BSFixedString id{};
+        friend class Registry::Library;
+        mutable std::atomic<uint64_t> lastEditRevision{};
         std::string name{ "???" };
 
         std::weak_ptr<Stage> start{};

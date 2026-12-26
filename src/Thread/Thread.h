@@ -52,6 +52,7 @@ namespace Thread
             std::optional<float> ghostAlpha{ std::nullopt };
             uint32_t availableSlots{ 0 };
             bool playbackSpeedPending{ false };
+            RE::NiPointer<RE::NiAVObject> synchronizedRoot;  // Prevent address reuse across a skeleton reload.
             uint32_t sampledInteractionMask{ 0 };
             uint64_t sampledInteractionLayout{ 0 };
             uint64_t publishedHudLayout{ 0 };
@@ -206,6 +207,7 @@ namespace Thread
             std::string animationName;
             float localTime;
             float weight;
+            int32_t nodeIndex{};
         };
 
         struct PendingAnimation
@@ -217,6 +219,7 @@ namespace Thread
             std::vector<ActiveClip> observedClips;
             std::vector<ActiveClip> currentClips;
             const RE::hkbClipGenerator* observedGenerator{ nullptr };
+            int32_t observedNode{};
             float elapsed{ 0.0f };
             float retryDelay{ 0.0f };
             uint32_t readinessChecks{ 0 };
@@ -266,11 +269,15 @@ namespace Thread
         const Registry::Animation::Scene* activeScene{ nullptr };
         const Registry::Animation::Stage* activeStage{ nullptr };
         SceneMapping scenes{};
+        // Pools are immutable after setup. Resolve overlapping pools in their original order.
+        mutable std::optional<size_t> activePoolIndex;
         std::string sceneQueryTags;
         std::optional<Registry::TagDetails> sceneQuery;
         std::set<RE::BSFixedString, Registry::FixedStringCompare> requestedSceneIDs;
         bool MatchesSceneRequest(const Registry::Animation::Scene* a_scene) const;
         std::vector<PendingAnimation> pendingAnimations{};
+        bool stageSynchronized{ false };
+        bool continuingStage{ false };
         std::vector<PendingRecovery> pendingRecoveries{};
         float playerSheatheElapsed{ 0.0f };
         RE::WEAPON_STATE playerSheathePreviousState{ RE::WEAPON_STATE::kSheathed };
@@ -281,6 +288,7 @@ namespace Thread
         bool playerSheathePending{ false };
         bool isEnding{ false };
         float animationPlaybackSpeed{ 1.0f };
+        bool speedRetryPending{ false };
         FixedLengthTimer fixedLengthTimer{};
 
         // used during center selection through menu
@@ -311,13 +319,14 @@ namespace Thread
         void TryStartAnimations();
         bool HoldAnimation(PendingAnimation& a_pending);
         void CheckPlaybackProgress(PendingAnimation& a_pending);
-        void ReleaseAnimations();
+        bool ReleaseAnimations();
         bool StartFixedLengthTimer();
         void CancelFixedLengthTimer();
         void UpdateFixedLengthTimer(float a_delta);
         void UpdatePendingAnimations(float a_delta);
         void UpdatePendingRecoveries(float a_delta);
-        void ReassertPlacement(size_t a_position, bool a_force);
+        enum class Placement { Force, ReuseExact, CorrectDrift };
+        void ReassertPlacement(size_t a_position, Placement a_mode);
         static void RestorePreparedActors(RE::TESQuest* a_linkedQst);
 
       private:

@@ -19,7 +19,9 @@ def section(s, first, end):
     return s[start:s.index(end, start)]
 
 
-project = section(bounds, '    const glm::mat3 rotation =', '    return bound;')
+project = section(bounds, '    const glm::mat3 projection =', '    return bound;')
+inside = section(actor, '    bool ActorState::Frame::IsInsideHead(', '    void ActorState::Frame::RecordInteraction(')
+general = section(manager, '    void Scene::DetectVaginalInteractions(', '    void Manager::OnFrameUpdate(')
 record = section(actor, '    void ActorState::Frame::RecordInteraction(', '    bool ActorState::Frame::DetectKissing(')
 fit = section(shaft, '                const bool reuse =', '                return segment;') + 'return segment;'
 reset = section(shaft, '    void Shaft::UpdateCollisionShape(', '        if (').split('{', 1)[1]
@@ -73,6 +75,75 @@ static void checkBounds() {
     }
 }
 
+namespace frame_tests {
+namespace RE {using NiPoint3 = glm::vec3;}
+namespace Registry {enum class Sex {Male};}
+struct Bounds {
+    float edge;
+    bool IsPointInside(const RE::NiPoint3& p) const {return p.x<=edge;}
+};
+struct Sample {
+    float edge{};
+    mutable int projections{};
+    Bounds Project()const{++projections;return {edge};}
+};
+struct Actor {
+    bool loaded{};
+    int reads{};
+    void GetGraphVariableBool(const char*,bool& out){++reads;out=loaded;}
+};
+struct ActorState {
+    Actor* actor;
+    struct Toe {struct {RE::NiPoint3 translate;} world;};
+    struct {Toe *leftToe{},*rightToe{};bool animObjectA{},animObjectB{},animObjectRight{},animObjectLeft{};} geometry;
+    struct {bool any(Registry::Sex)const{return false;}} sex;
+    struct Frame {
+        ActorState& state;
+        Sample headSample;
+        mutable std::optional<Bounds> projectedHead;
+        bool vaginalOpening{};
+        int contacts{},oral{},limbs{},kiss{},toes{},objects{};
+        bool IsInsideHead(const RE::NiPoint3&)const;
+        bool operator!=(const Frame& other)const{return this!=&other;}
+        void DetectVaginalContact(const Frame&){++contacts;}
+        void DetectVaginalOral(const Frame&){++oral;}
+        void DetectVaginalLimb(const Frame&){++limbs;}
+        void DetectKissing(const Frame&){++kiss;}
+        void DetectToeSucking(const Frame&,const RE::NiPoint3&,const RE::NiPoint3&){++toes;}
+        void DetectAnimObjectFace(const Frame&){++objects;}
+    };
+};
+struct Scene {
+    void DetectVaginalInteractions(std::vector<ActorState::Frame>&,const ActorState::Frame&);
+    void DetectGeneralInteractions(std::vector<ActorState::Frame>&,const ActorState::Frame&);
+};
+''' + inside + general + r'''
+void test(){
+    Actor actor{};
+    ActorState a{&actor},b{&actor};
+    std::vector<ActorState::Frame> frames{{a,{1}},{b,{2}}};
+    Scene scene;
+    auto sample=[&]{
+        scene.DetectGeneralInteractions(frames,frames[0]);
+        scene.DetectVaginalInteractions(frames,frames[0]);
+    };
+    sample();
+    assert(!actor.reads && frames[1].kiss==1 && !frames[1].limbs && !frames[1].objects);
+    ActorState::Toe toe{};
+    a.geometry.animObjectRight=true;a.geometry.leftToe=&toe;
+    sample();assert(actor.reads==1 && !frames[1].objects && !frames[1].toes);
+    actor.loaded=true;a.geometry.rightToe=&toe;frames[0].vaginalOpening=true;
+    sample();
+    assert(actor.reads==2 && frames[0].objects==1 && frames[1].objects==1);
+    assert(!frames[0].contacts && frames[1].contacts==1 && frames[0].oral==1 && frames[1].limbs==1);
+    assert(frames[0].toes==1 && frames[1].toes==1 && frames[1].kiss==3);
+    assert(!frames[0].headSample.projections);
+    assert(frames[0].IsInsideHead({1,0,0}) && !frames[0].IsInsideHead({2,0,0}));
+    assert(frames[0].headSample.projections==1);
+    frames.clear();frames.push_back({a,{2}});
+    assert(!frames[0].projectedHead && frames[0].IsInsideHead({2,0,0}));
+}
+}
 struct Interaction {
     unsigned partner,action;
     int payload;
@@ -209,7 +280,7 @@ void checkEquipment(){
     assert(second.reads==1 && another.shafts.front().equipmentSignature!=0);
 }
 }
-int main(){checkBounds();checkContacts();checkFit();equipment::checkEquipment();}
+int main(){frame_tests::test();checkBounds();checkContacts();checkFit();equipment::checkEquipment();}
 '''
 for s in (shaft,surface):
     assert 'sample.totalWeight += influence.weight;' in s

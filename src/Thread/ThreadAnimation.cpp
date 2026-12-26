@@ -15,6 +15,32 @@ namespace Thread
 {
     namespace
     {
+        RE::hkbClipGenerator* GetNodeClip(const RE::hkbNodeInfo& a_node)
+        {
+            if (!a_node.nodeClone)
+                return nullptr;
+            if (auto* clip = skyrim_cast<RE::hkbClipGenerator*>(a_node.nodeClone))
+                return clip;
+            const auto* synced = skyrim_cast<RE::BSSynchronizedClipGenerator*>(a_node.nodeClone);
+            return synced ? synced->clipGenerator : nullptr;
+        }
+
+        // Called under the live graph lock. A node index is only a hint, never an identity.
+        RE::hkbClipGenerator* FindObservedClip(const RE::NodeList& a_nodes, const auto& a_pending)
+        {
+            const auto index = a_pending.observedNode;
+            const auto* expected = a_pending.observedGenerator;
+            if (index >= 0 && index < a_nodes.size()) {
+                if (auto* clip = GetNodeClip(a_nodes[index]); clip && clip == expected)
+                    return clip;
+            }
+            for (const auto& node : a_nodes) {
+                if (auto* clip = GetNodeClip(node); clip && clip == expected)
+                    return clip;
+            }
+            return nullptr;
+        }
+
         uint32_t SceneGraphIndex(const RE::Actor* a_actor, uint32_t a_activeGraph)
         {
             return REL::Module::IsVR() && a_actor->IsPlayerRef() ? 0u : a_activeGraph;
@@ -275,6 +301,7 @@ namespace Thread
                     continue;
                 }
                 instance->isEnding = true;
+                instance->stageSynchronized = false;
                 instance->CancelFixedLengthTimer();
                 instance->ReleaseAnimations();
                 if (!instance->pendingAnimations.empty()) {
@@ -585,7 +612,7 @@ namespace Thread
         // Only the prefix belongs to this sample. Reuse owned string capacity,
         // never a pointer into a behavior graph after releasing its lock.
         size_t captured = 0;
-        const auto addClip = [&](RE::hkbClipGenerator* a_clip) {
+        const auto addClip = [&](RE::hkbClipGenerator* a_clip, int32_t a_index) {
             if (!a_clip || std::ranges::contains(std::span{ a_clips }.first(captured), a_clip, &ActiveClip::generator)) {
                 return;
             }
@@ -595,21 +622,14 @@ namespace Thread
                 a_clips.emplace_back();
             auto& clip = a_clips[captured++];
             clip.generator = a_clip;
+            clip.nodeIndex = a_index;
             clip.animationName.assign(animationName ? animationName : "");
             clip.localTime = a_clip->localTime;
             clip.weight = a_clip->animationControl ? a_clip->animationControl->weight : 1.0f;
         };
 
-        for (const auto& activeNode : *activeNodes) {
-            if (!activeNode.nodeClone) {
-                continue;
-            }
-            if (const auto clip = skyrim_cast<RE::hkbClipGenerator*>(activeNode.nodeClone)) {
-                addClip(clip);
-            } else if (const auto synchronizedClip = skyrim_cast<RE::BSSynchronizedClipGenerator*>(activeNode.nodeClone)) {
-                addClip(synchronizedClip->clipGenerator);
-            }
-        }
+        for (int32_t i = 0; i < activeNodes->size(); ++i)
+            addClip(GetNodeClip((*activeNodes)[i]), i);
         a_clips.resize(captured);
         return true;
     }
@@ -697,12 +717,14 @@ namespace Thread
                 continue;
             }
             const bool firstDispatch = pending.dispatchAttempts == 0;
+            auto placement = Placement::CorrectDrift;
             if (firstDispatch) {
                 const auto& actorData = activeScene->GetNthPosition(pending.position).get();
                 Collision::CollisionHandler::AddActor(pending.actor->GetFormID());
-                Registry::Scale::GetSingleton()->SetScale(pending.actor, actorData.GetRace(), actorData.GetScale());
+                const bool scaleChanged = Registry::Scale::GetSingleton()->SetScale(pending.actor, actorData.GetRace(), actorData.GetScale());
+                placement = continuingStage && !scaleChanged ? Placement::ReuseExact : Placement::Force;
             }
-            ReassertPlacement(pending.position, firstDispatch);
+            ReassertPlacement(pending.position, placement);
             pending.dispatchAttempts++;
             if (!pending.actor->NotifyAnimationGraph(pending.event)) {
                 pending.retryDelay = 0.1f;
@@ -737,16 +759,7 @@ namespace Thread
             return false;
         }
 
-        for (const auto& activeNode : *animationGraph->behaviorGraph->activeNodes) {
-            auto clip = skyrim_cast<RE::hkbClipGenerator*>(activeNode.nodeClone);
-            if (!clip) {
-                if (const auto synchronizedClip = skyrim_cast<RE::BSSynchronizedClipGenerator*>(activeNode.nodeClone)) {
-                    clip = synchronizedClip->clipGenerator;
-                }
-            }
-            if (clip != a_pending.observedGenerator) {
-                continue;
-            }
+        if (auto* clip = FindObservedClip(*animationGraph->behaviorGraph->activeNodes, a_pending)) {
             clip->playbackSpeed = 0.0f;
             clip->localTime = clip->startTime;
             clip->time = clip->startTime;
@@ -760,8 +773,10 @@ namespace Thread
         return false;
     }
 
-    void Instance::ReleaseAnimations()
+    bool Instance::ReleaseAnimations()
     {
+        if (std::ranges::none_of(pendingAnimations, &PendingAnimation::playbackHeld))
+            return false;
         std::vector<RE::BSAnimationGraphManagerPtr> graphManagers;
         // Construct guards in their final slots; moving a guard could unlock the graph.
         std::vector<std::optional<RE::BSSpinLockGuard>> locks(pendingAnimations.size());
@@ -781,6 +796,7 @@ namespace Thread
             locks[graphManagers.size() - 1].emplace(graphManager->GetRuntimeData().updateLock);
         }
 
+        size_t released = 0;
         for (size_t i = 0; i < pendingAnimations.size(); i++) {
             const auto& pending = pendingAnimations[i];
             const auto& graphManager = graphManagers[i];
@@ -796,16 +812,7 @@ namespace Thread
             if (!animationGraph || !animationGraph->behaviorGraph || !animationGraph->behaviorGraph->activeNodes) {
                 continue;
             }
-            for (const auto& activeNode : *animationGraph->behaviorGraph->activeNodes) {
-                auto clip = skyrim_cast<RE::hkbClipGenerator*>(activeNode.nodeClone);
-                if (!clip) {
-                    if (const auto synchronizedClip = skyrim_cast<RE::BSSynchronizedClipGenerator*>(activeNode.nodeClone)) {
-                        clip = synchronizedClip->clipGenerator;
-                    }
-                }
-                if (clip != pending.observedGenerator) {
-                    continue;
-                }
+            if (auto* clip = FindObservedClip(*animationGraph->behaviorGraph->activeNodes, pending)) {
                 clip->localTime = clip->startTime;
                 clip->time = clip->startTime;
                 clip->playbackSpeed = animationPlaybackSpeed;
@@ -813,9 +820,10 @@ namespace Thread
                     clip->animationControl->localTime = clip->startTime;
                     clip->animationControl->playbackSpeed = animationPlaybackSpeed;
                 }
-                break;
+                ++released;
             }
         }
+        return released == pendingAnimations.size();
     }
 
     void Instance::CheckPlaybackProgress(PendingAnimation& a_pending)
@@ -838,6 +846,7 @@ namespace Thread
             if (last != a_pending.observedClips.end() && last->animationName == clip.animationName) {
                 if (!a_pending.playbackHeld && std::abs(clip.localTime - last->localTime) > minimumTimeChange) {
                     a_pending.observedGenerator = clip.generator;
+                    a_pending.observedNode = clip.nodeIndex;
                     if (HoldAnimation(a_pending))
                         logger::debug("Actor {:X} held animation clip {} for synchronization.", a_pending.actor->GetFormID(), clip.animationName);
                 }
@@ -975,9 +984,12 @@ namespace Thread
         }
         if (!pendingAnimations.empty() && std::ranges::all_of(pendingAnimations, &PendingAnimation::playbackHeld)) {
             for (const auto& pending : pendingAnimations) {
-                ReassertPlacement(pending.position, false);
+                ReassertPlacement(pending.position, Placement::CorrectDrift);
+                if (auto* position = GetPosition(pending.actor))
+                    position->synchronizedRoot.reset(pending.actor->Get3D());
             }
-            ReleaseAnimations();
+            // A graph can disappear between hold and release. Force placement next time in that case.
+            stageSynchronized = ReleaseAnimations();
             logger::debug("Released {} synchronized animation clips.", pendingAnimations.size());
             pendingAnimations.clear();
             StartFixedLengthTimer();
@@ -992,16 +1004,18 @@ namespace Thread
     void Instance::SetAnimationPlaybackSpeed(float playbackSpeed)
     {
         const bool speedChanged = animationPlaybackSpeed != playbackSpeed;
+        if (!speedChanged && !speedRetryPending)
+            return;
         animationPlaybackSpeed = playbackSpeed;
         struct LockedGraph
         {
             Position* position;
             RE::BSAnimationGraphManagerPtr graphMgr;
-            std::unique_ptr<RE::BSSpinLockGuard> lock;
+            std::optional<RE::BSSpinLockGuard> lock;
         };
-        std::vector<LockedGraph> lockedGraphs;
-        if (speedChanged)
-            lockedGraphs.reserve(positions.size());
+        // Construct guards in their final slots. No moves or per-actor allocations.
+        std::vector<LockedGraph> lockedGraphs(positions.size());
+        size_t lockedCount = 0;
 
         for (auto& position : positions) {
             if (!speedChanged && !position.playbackSpeedPending) {
@@ -1020,13 +1034,13 @@ namespace Thread
             }
 
             auto& runtime = graphMgr->GetRuntimeData();
-            lockedGraphs.emplace_back(
-                &position,
-                graphMgr,
-                std::make_unique<RE::BSSpinLockGuard>(runtime.updateLock));
+            auto& graph = lockedGraphs[lockedCount++];
+            graph.position = &position;
+            graph.graphMgr = graphMgr;
+            graph.lock.emplace(runtime.updateLock);
         }
 
-        for (auto& [position, graphMgr, lock] : lockedGraphs) {
+        for (auto& [position, graphMgr, lock] : std::span{ lockedGraphs }.first(lockedCount)) {
             auto& runtime = graphMgr->GetRuntimeData();
             const auto activeGraph = SceneGraphIndex(position->data.GetActor(), runtime.activeGraph);
             if (activeGraph >= graphMgr->graphs.size()) {
@@ -1045,15 +1059,7 @@ namespace Thread
             }
 
             for (const RE::hkbNodeInfo& activeNode : *activeNodes) {
-                if (!activeNode.nodeClone) {
-                    continue;
-                }
-                auto* clip = skyrim_cast<RE::hkbClipGenerator*>(activeNode.nodeClone);
-                if (!clip) {
-                    if (const auto synchronized = skyrim_cast<RE::BSSynchronizedClipGenerator*>(activeNode.nodeClone)) {
-                        clip = synchronized->clipGenerator;
-                    }
-                }
+                auto* clip = GetNodeClip(activeNode);
                 if (!clip) {
                     continue;
                 }
@@ -1067,5 +1073,6 @@ namespace Thread
                 position->playbackSpeedPending = false;
             }
         }
+        speedRetryPending = std::ranges::any_of(positions, &Position::playbackSpeedPending);
     }
 }  // namespace Thread

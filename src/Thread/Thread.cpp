@@ -268,6 +268,8 @@ namespace Thread
             Interaction::NiSurface::Manager::Register(linkedQst->formID, *activeAssignment, activeScene);
         }
         fixedLengthTimer.state = FixedLengthTimer::State::Stopped;
+        continuingStage = stageSynchronized && activeStage != a_nextStage;
+        stageSynchronized = false;
         activeStage = a_nextStage;
         ++interactionLayout;
         ReleaseAnimations();
@@ -287,7 +289,7 @@ namespace Thread
     void Instance::RealignActors()
     {
         for (size_t i = 0; i < activeAssignment->size(); i++) {
-            ReassertPlacement(i, false);
+            ReassertPlacement(i, Placement::CorrectDrift);
         }
     }
 
@@ -316,6 +318,11 @@ namespace Thread
         if (!activeScene || pool.size() < 2)
             return nullptr;
         const auto activeId = activeScene->GetId();
+        // A uniform hit needs no scan. On a miss sample the filtered range once,
+        // preserving duplicate weights and bounding the all-current-ID case.
+        const auto* pick = pool[Random::draw<size_t>(0, pool.size() - 1)];
+        if (pick->GetId() != activeId)
+            return pick;
         auto choices = pool | std::views::filter([&](const auto* scene) { return scene->GetId() != activeId; });
         const auto count = std::ranges::distance(choices);
         if (!count)
@@ -337,6 +344,8 @@ namespace Thread
         CancelFixedLengthTimer();
         assignments = std::move(newAssignments);
         activeScene = a_scene;
+        activePoolIndex.reset();
+        stageSynchronized = false;
         ReleaseAnimations();
         pendingAnimations.clear();
         static_assert(Registry::ActorFragment::MAX_ACTOR_COUNT <= 32);
@@ -368,12 +377,15 @@ namespace Thread
 
     std::span<const Registry::Animation::Scene* const> Instance::GetThreadScenes() const
     {
-        for (auto&& sceneVec : scenes) {
-            if (std::ranges::contains(sceneVec, activeScene)) {
-                return sceneVec;
-            }
+        if (!activePoolIndex) {
+            const auto pool = std::ranges::find_if(scenes, [&](const auto& entries) {
+                return std::ranges::contains(entries, activeScene);
+            });
+            activePoolIndex = static_cast<size_t>(pool - scenes.begin());
         }
-        return {};
+        if (*activePoolIndex == scenes.size())
+            return {};
+        return scenes[*activePoolIndex];
     }
 
     const std::vector<RE::Actor*>& Instance::GetActors()
@@ -414,10 +426,10 @@ namespace Thread
             logger::warn("Actor {} is not part of the current scene.", a_actor->GetFormID());
             return;
         }
-        ReassertPlacement(static_cast<size_t>(i), true);
+        ReassertPlacement(static_cast<size_t>(i), Placement::Force);
     }
 
-    void Instance::ReassertPlacement(size_t a_position, bool a_force)
+    void Instance::ReassertPlacement(size_t a_position, Placement a_mode)
     {
         const auto actor = activeAssignment->at(a_position);
         const auto& position = activeStage->GetPositions()[a_position];
@@ -429,10 +441,19 @@ namespace Thread
             VRAnimObjects::Update(actor, coordinate);
             return;
         }
+        // A new stage may reuse an exact placement only on the same synchronized skeleton.
+        // Never apply retry tolerances to first dispatch.
+        if (a_mode == Placement::ReuseExact && actor->GetPosition() == coordinate.AsNiPoint() &&
+            actor->GetAngle() == RE::NiPoint3{ 0.0f, 0.0f, coordinate.rotation }) {
+            const auto* root = actor->Get3D();
+            const auto* previous = GetPosition(actor);
+            if (root && previous && root == previous->synchronizedRoot.get() && root->world.translate == coordinate.AsNiPoint())
+                return;
+        }
         constexpr float positionToleranceSquared = 0.25f;
         constexpr float rotationTolerance = 0.008726646f;
         constexpr float fullRotation = 6.283185307f;
-        if (!a_force && actor->GetPosition().GetSquaredDistance(coordinate.AsNiPoint()) <= positionToleranceSquared && std::abs(std::remainder(actor->GetAngleZ() - coordinate.rotation, fullRotation)) <= rotationTolerance) {
+        if (a_mode == Placement::CorrectDrift && actor->GetPosition().GetSquaredDistance(coordinate.AsNiPoint()) <= positionToleranceSquared && std::abs(std::remainder(actor->GetAngleZ() - coordinate.rotation, fullRotation)) <= rotationTolerance) {
             return;
         }
         actor->SetAngle({ 0.0f, 0.0f, coordinate.rotation });
@@ -547,7 +568,7 @@ namespace Thread
             return changed;
         });
         for (size_t i = 0; i < activeAssignment->size(); i++) {
-            ReassertPlacement(i, true);
+            ReassertPlacement(i, Placement::Force);
         }
     }
 

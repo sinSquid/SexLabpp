@@ -30,6 +30,14 @@ RE::NiPointer<RE::NiCollisionObject> ObjectBound::GetCollisionNodeRecurse(RE::Ni
 
 std::optional<ObjectBound> ObjectBound::MakeBoundingBox(RE::NiNode* a_niobj)
 {
+    const auto sample = Capture(a_niobj);
+    if (!sample)
+        return std::nullopt;
+    return sample->Project();
+}
+
+std::optional<ObjectBound::Sample> ObjectBound::Capture(RE::NiNode* a_niobj)
+{
     const auto collision = GetCollisionNodeRecurse(a_niobj, 0);
     if (!collision) {
         return std::nullopt;
@@ -53,7 +61,7 @@ std::optional<ObjectBound> ObjectBound::MakeBoundingBox(RE::NiNode* a_niobj)
     if (!hkpShape)
         return std::nullopt;
 
-    ObjectBound bound{};
+    Sample sample;
 
     // havok uses different coordinate system. Multiply by this to convert havok units to Skyrim units
     float scaleInverse = RE::bhkWorld::GetWorldScaleInverse();
@@ -79,57 +87,43 @@ std::optional<ObjectBound> ObjectBound::MakeBoundingBox(RE::NiNode* a_niobj)
     float boundMaxLocal[4];
     _mm_store_ps(boundMaxLocal, boundingBoxLocal.max.quad);
 
-    RE::hkVector4 rigidBodyLocalTranslation;
-    glm::vec3 rigidBodyLocalRotation(0.0f);
+    sample.local.boundMin = glm::vec3(boundMinLocal[0], boundMinLocal[1], boundMinLocal[2]) * scaleInverse;
+    sample.local.boundMax = glm::vec3(boundMaxLocal[0], boundMaxLocal[1], boundMaxLocal[2]) * scaleInverse;
+    sample.bodyPosition = glm::vec3(bodyPosition[0], bodyPosition[1], bodyPosition[2]) * scaleInverse;
 
-    auto rigidBodyT = skyrim_cast<bhkRigidBodyT*>(rigidbody);
-
-    // some objects have a local translation on their collisionObject. In that
-    // case, the node is of type bhkRigidBodyT The BB takes that into
-    // account, so I have to as well. Can be seen in nifscope
-    if (rigidBodyT) {
-        rigidBodyLocalTranslation = rigidBodyT->translation;
-
-        // don't forget that bhkRigidBodyT also has a local rotation!
-        auto hkLocalRot = rigidBodyT->rotation;
-        float localRotArr[4];
-        _mm_store_ps(localRotArr, hkLocalRot.vec.quad);
-
-        rigidBodyLocalRotation = Misc::Math::QuatToEuler(glm::quat(
-            Misc::Math::MakeValid(localRotArr[3], 0.0f),
-            Misc::Math::MakeValid(localRotArr[0], 0.0f),
-            Misc::Math::MakeValid(localRotArr[1], 0.0f),
-            Misc::Math::MakeValid(localRotArr[2], 0.0f)));
+    if (const auto* body = skyrim_cast<bhkRigidBodyT*>(rigidbody)) {
+        float translation[4];
+        _mm_storeu_ps(translation, body->translation.quad);
+        sample.localTranslation = Misc::Math::MakeValid(glm::vec3(translation[0], translation[1], translation[2]) * scaleInverse, 0.0f);
+        float rotation[4];
+        _mm_storeu_ps(rotation, body->rotation.vec.quad);
+        sample.localRotation.emplace(
+            Misc::Math::MakeValid(rotation[3], 0.0f),
+            Misc::Math::MakeValid(rotation[0], 0.0f),
+            Misc::Math::MakeValid(rotation[1], 0.0f),
+            Misc::Math::MakeValid(rotation[2], 0.0f));
     }
+    if (collision->sceneObject)
+        sample.parentRotation = collision->sceneObject->world.rotate;
+    return sample;
+}
 
-    float localTranslation[4];
-    _mm_store_ps(localTranslation, rigidBodyLocalTranslation.quad);
-
-    // for some reason still requires adding local rotation offset. Rotation is accurate for most
-    // objects, but some are weird: eg. books, wooden handle of mills (somehow on the mill object,
-    // local rotation offset shouldn't be added?)
-    if (collision->sceneObject) {
-        auto clObjectParentRot = Misc::Math::RotMatrixToEuler(collision->sceneObject->world.rotate);
-        bound.rotation = clObjectParentRot + rigidBodyLocalRotation;
-    }
-
-    // put local positions into output
-    bound.boundMin = glm::vec3(boundMinLocal[0], boundMinLocal[1], boundMinLocal[2]) * scaleInverse;
-    bound.boundMax = glm::vec3(boundMaxLocal[0], boundMaxLocal[1], boundMaxLocal[2]) * scaleInverse;
-
-    auto glmLocalT = Misc::Math::MakeValid(glm::vec3(localTranslation[0], localTranslation[1], localTranslation[2]) * scaleInverse, 0.0f);
-    // apply the local rotation of bhkRigidBodyT to its translation
-    auto glmLocalTRotated = Misc::Math::RotateVector(rigidBodyLocalRotation, glmLocalT);
-
-    auto glmBodyPosition = glm::vec3(bodyPosition[0], bodyPosition[1], bodyPosition[2]) * scaleInverse;
+ObjectBound ObjectBound::Sample::Project() const
+{
+    auto bound = local;
+    const auto localEuler = localRotation ? Misc::Math::QuatToEuler(*localRotation) : glm::vec3(0.0f);
+    if (parentRotation)
+        bound.rotation = Misc::Math::RotMatrixToEuler(*parentRotation) + localEuler;
+    const auto glmLocalTRotated = Misc::Math::RotateVector(localEuler, localTranslation);
+    const auto& glmBodyPosition = bodyPosition;
 
     // Project the local intervals onto each world axis. Each extreme uses the
     // same three corner terms as the eight-corner loop, with one rotation matrix.
-    const glm::mat3 rotation = glm::eulerAngleXYZ(bound.rotation.x, bound.rotation.y, bound.rotation.z);
+    const glm::mat3 projection = glm::eulerAngleXYZ(bound.rotation.x, bound.rotation.y, bound.rotation.z);
     const auto low = bound.boundMin + glmLocalTRotated;
     const auto high = bound.boundMax + glmLocalTRotated;
     for (int axis = 0; axis < 3; ++axis) {
-        const glm::vec3 row{ rotation[0][axis], rotation[1][axis], rotation[2][axis] };
+        const glm::vec3 row{ projection[0][axis], projection[1][axis], projection[2][axis] };
         const auto a = row * low;
         const auto b = row * high;
         const auto minimum = glm::min(a, b);

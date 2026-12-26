@@ -24,9 +24,18 @@ native = read("src/Papyrus/sslThreadModel.cpp")
 thread = read("src/Thread/Thread.cpp")
 navmesh = read("src/Util/Navmesh.cpp")
 animation = read("src/Thread/ThreadAnimation.cpp")
+stage = read("src/Registry/Animation/Stage.cpp")
+assert "continuingStage = stageSynchronized && activeStage != a_nextStage;" in function(thread, "void Instance::AdvanceScene(")
+assert "stageSynchronized = false;" in function(thread, "bool Instance::SetActiveScene(")
+assert "continuingStage && !scaleChanged ? Placement::ReuseExact : Placement::Force" in function(animation, "void Instance::TryStartAnimations(")
+assert "stageSynchronized = ReleaseAnimations();" in function(animation, "void Instance::UpdatePendingAnimations(")
+assert "activePoolIndex.reset();" in function(thread, "bool Instance::SetActiveScene(")
+load = function(stage, "void Stage::Load(")
+assert load.index("similarityMask.store(") < load.index("tags.Load(")
 code = r"""
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <bit>
 #include <cmath>
@@ -40,23 +49,44 @@ code = r"""
 #include <span>
 #include <string>
 #include <vector>
-namespace RE { using BSFixedString = std::string; }
+namespace RE {
+using BSFixedString = std::string;
+struct NiPoint3 {
+    float x{},y{},z{};
+    bool operator==(const NiPoint3&) const = default;
+    float GetSquaredDistance(NiPoint3 p) const {return (x-p.x)*(x-p.x)+(y-p.y)*(y-p.y)+(z-p.z)*(z-p.z);}
+};
+struct TESObjectREFR {};
+}
 namespace Registry {
 struct TagData {
     std::set<std::string> values;
-    bool HasTag(const std::string& tag) const {return values.contains(tag);}
+    static inline int probes{};
+    bool HasTag(const std::string& tag) const {++probes;return values.contains(tag);}
+    bool AddAnnotation(const std::string& tag){return values.insert(tag).second;}
+    bool RemoveAnnotation(const std::string& tag){return values.erase(tag)!=0;}
 };
 namespace Animation {
 struct Stage {
     std::string id;
     TagData tags;
     const auto& GetId() const {return id;}
-    const auto& GetTags() const {return tags;}
+    static constexpr uint16_t invalidMask=0x8000;
+    mutable std::atomic<uint16_t> similarityMask{invalidMask};
+    Stage(std::string key,TagData value={}):id(key),tags(value){}
+    Stage(const Stage& other):Stage(other.id,other.tags){}
+    uint16_t GetSimilarityMask() const;
+    bool AddAnnotation(const std::string&);
+    bool RemoveAnnotation(const std::string&);
 };
+""" + function(stage, "uint16_t Stage::GetSimilarityMask(") + function(stage, "bool Stage::AddAnnotation(") + function(
+    stage, "bool Stage::RemoveAnnotation(") + r"""
 struct Scene {
     std::string id;
     std::vector<Stage> stages;
     bool allowed = true;
+    uint64_t edited{};
+    auto GetLastEditRevision()const{return edited;}
     const auto& GetId() const {return id;}
     size_t GetNumStages() const {return stages.size();}
     void ForEachStage(auto visitor) const {for(const auto& stage:stages) if(visitor(&stage)) break;}
@@ -71,8 +101,11 @@ struct Library {
 }
 using Registry::Animation::Scene;
 struct Random {
-    static inline size_t choice = 0;
-    template<class T> static T draw(T low,T high){assert(choice>=low && choice<=high);return choice;}
+    static inline size_t choice = 0, retry = 0, calls = 0;
+    template<class T> static T draw(T low,T high){
+        const auto next=calls++==0?choice:retry;
+        assert(next>=low && next<=high);return next;
+    }
 };
 struct Instance {
     Scene* activeScene;
@@ -90,8 +123,7 @@ struct Script {
 };
 #define QUESTARGS Script* a_qst, Instance* instance
 #define GET_INSTANCE(failure) if (!instance) return failure
-""" + function(native, "bool UseNativeSceneSearch(") + function(thread, "const Registry::Animation::Scene* Instance::PickOtherScene(") + function(
-    native, "uint16_t SimilarityMask(") + function(native, "std::vector<RE::BSFixedString> FindSimilarSceneStageImpl(") + r"""
+""" + function(native, "bool UseNativeSceneSearch(") + function(thread, "const Registry::Animation::Scene* Instance::PickOtherScene(") + function(native, "std::vector<RE::BSFixedString> FindSimilarSceneStageImpl(") + r"""
 void verifySelection() {
     Scene active{"current", {{"active", {{"Standing","Furniture"}}}}};
     Scene sameId=active;
@@ -102,16 +134,37 @@ void verifySelection() {
     Instance inst{&active,{&active,&sameId}};
     assert(!inst.PickOtherScene());
     inst.pool={&active,&sameId,&first,&second,&first};
-    for(size_t i=0;i<3;++i) {
-        Random::choice=i;
-        assert(inst.PickOtherScene()==(i==1?&second:&first));
+    int counts[2]{};
+    for(size_t i=0;i<5;++i) for(size_t j=0;j<3;++j){
+        Random::choice=i;Random::retry=j;Random::calls=0;
+        auto* selected=inst.PickOtherScene();
+        assert(selected==&first || selected==&second);
+        assert(Random::calls==(i<2?2:1));
+        ++counts[selected==&second];
     }
+    assert(counts[0]==10 && counts[1]==5);
     inst.pool={&active,&sameId,&outside,&first,&second};
     for(auto* s:inst.pool) Registry::Library::GetSingleton()->byId[s->id]=const_cast<Scene*>(s);
     Script controller{"sslThreadController"};
     auto find=[&](){return FindSimilarSceneStageImpl(&controller,&inst);};
+    Registry::Animation::Stage all{"all"};
+    unsigned mask=0;
+    for(auto* tag:{"Oral","Vaginal","Anal","Furniture","Toys","Magic","Lying",
+                   "Standing","Forced","Unconscious","PosTagged","PosFast","PosSlow"}){
+        mask=mask*2+1;
+        assert(all.AddAnnotation(tag) && all.GetSimilarityMask()==mask);
+    }
+    assert(all.AddAnnotation("unrelated") && all.GetSimilarityMask()==8191);
     assert((find()==std::vector<std::string>{"A","correct"}));
-    first.stages.back().tags.values.insert("PosSlow");
+    const auto probes=Registry::TagData::probes;
+    assert((find()==std::vector<std::string>{"A","correct"}));
+    assert(probes==Registry::TagData::probes);
+    auto& edited=first.stages.back();
+    const auto original=edited.GetSimilarityMask();
+    assert(edited.AddAnnotation("PosSlow"));
+    assert(edited.GetSimilarityMask()==(original | 4096));
+    assert(edited.RemoveAnnotation("PosSlow") && edited.GetSimilarityMask()==original);
+    assert(edited.AddAnnotation("PosSlow"));
     assert((find()==std::vector<std::string>{"B","later"}));
     second.allowed=false;
     assert((find()==std::vector<std::string>{"",""}));
@@ -120,13 +173,95 @@ void verifySelection() {
     controller.name="sslThreadModel";
     assert(UseNativeSceneSearch(&controller,&inst));
 }
+namespace placement {
+struct Root {struct {RE::NiPoint3 translate;} world;};
+struct Actor {
+    Root* root;
+    RE::NiPoint3 pos{},angle{};
+    int updates{};
+    auto GetPosition()const{return pos;}
+    auto GetAngle()const{return angle;}
+    auto GetAngleZ()const{return angle.z;}
+    auto* Get3D()const{return root;}
+    void SetAngle(RE::NiPoint3 value){angle=value;}
+    void SetPosition(RE::NiPoint3 value,bool){pos=value;}
+    void Update3DPosition(bool){++updates;}
+};
+struct Coordinate {
+    RE::NiPoint3 point{};
+    float rotation{};
+    auto AsNiPoint()const{return point;}
+    const auto& GetOffset()const{return *this;}
+    void Apply(Coordinate& dest)const{dest=*this;}
+};
+struct Stage {
+    std::array<Coordinate,1> slots{};
+    const auto& GetPositions()const{return slots;}
+};
+bool PlaceVRBody(Actor*,Coordinate){return false;}
+namespace VRAnimObjects {void Update(Actor*,Coordinate){}}
+struct Instance {
+    std::array<Actor*,1>* activeAssignment;
+    Stage* activeStage;
+    struct RootHandle {const Root* root;const Root* get()const{return root;}} synchronizedRoot;
+    Scene* activeScene{};
+    Coordinate baseCoordinates{};
+    Instance* GetPosition(Actor*){return this;}
+    enum class Placement { Force, ReuseExact, CorrectDrift };
+    void ReassertPlacement(size_t,Placement);
+};
+""" + function(thread, "void Instance::ReassertPlacement(") + r"""
+void test(){
+    Root root{},other{};
+    Actor actor{&root};
+    std::array actors{&actor};
+    Stage stage{};
+    Instance inst{&actors,&stage,&root};
+    auto dispatch=[&](bool check){inst.ReassertPlacement(0,check?Instance::Placement::ReuseExact:Instance::Placement::Force);return actor.updates;};
+    assert(dispatch(false)==1 && dispatch(true)==1);
+    actor.pos.x=0.001f;
+    inst.ReassertPlacement(0,Instance::Placement::CorrectDrift);
+    assert(actor.updates==1 && dispatch(true)==2);
+    actor.angle.x=0.01f;assert(dispatch(true)==3);
+    actor.angle.y=0.01f;assert(dispatch(true)==4);
+    actor.angle.z=0.001f;assert(dispatch(true)==5);
+    actor.root=&other;assert(dispatch(true)==6);
+    actor.root=nullptr;assert(dispatch(true)==7);
+    actor.root=&root;root.world.translate.z=1;assert(dispatch(true)==8);
+    root.world.translate.z=0;stage.slots[0].point.y=2;assert(dispatch(true)==9);
+    root.world.translate.y=2;assert(dispatch(true)==9);
+    assert(dispatch(false)==10);
+}
+}
+namespace panel {
+struct Entry {
+    Scene* scene;
+    int refreshes{};
+    void RefreshTagsLocked(){++refreshes;}
+};
+void update(std::vector<Entry>& _entries,uint64_t& _editRevision,uint64_t revision) {
+    auto* lib=Registry::Library::GetSingleton();
+""" + function(read("src/Thread/Interface/Elements/SceneSelectPanel.cpp"), "if (_editRevision != revision)") + r"""
+}
+void test(){
+    Scene changed{"A"},untouched{"A"},other{"B"};
+    std::vector<Entry> list{{&changed},{&untouched},{&changed}};
+    uint64_t revision=0;
+    other.edited=1;update(list,revision,1);
+    assert(revision==1 && list[0].refreshes==0 && list[1].refreshes==0);
+    changed.edited=2;update(list,revision,2);update(list,revision,2);
+    assert(list[0].refreshes==1 && list[2].refreshes==1 && list[1].refreshes==0);
+    changed.edited=4;untouched.edited=3;update(list,revision,4);
+    assert(list[0].refreshes==2 && list[2].refreshes==2 && list[1].refreshes==1);
+}
+}
 namespace synchronization {
-struct Clip {int generator;std::string animationName;float localTime;float weight;};
+struct Clip {int generator;std::string animationName;float localTime;float weight;int32_t nodeIndex{};};
 using ActiveClip=Clip;
 struct PendingAnimation {
     int actor{};
     std::vector<Clip> previousClips, observedClips, currentClips;
-    int observedGenerator{};
+    int observedGenerator{},observedNode{};
     bool playbackHeld{};
 };
 namespace logger {void debug(auto&&...){}}
@@ -204,17 +339,56 @@ void test(){
     }
 }
 }
+namespace access_order {
+struct Candidate {RE::NiPoint3 floorPoint;float totalDist;};
+std::vector<int> calls;
+std::optional<float> probe(std::vector<Candidate> candidates,int open) {
+    std::vector<const RE::TESObjectREFR*> ignoredRefs;
+    RE::TESObjectREFR furniture;
+    auto* a_furnitureRef=&furniture;
+    RE::NiPoint3 a_targetPos;
+    auto HasUnobstructedAccess=[&](auto pos,auto,const auto& refs){
+        assert(refs.size()==1 && refs[0]==a_furnitureRef);
+        calls.push_back((int)pos.x);return pos.x==open;
+    };
+""" + navmesh[navmesh.index("        if (candidates.empty())", navmesh.index("NavmeshReachability::GetWalkDistance")):navmesh.index(
+    "    bool NavmeshReachability::IsEdgeBlockedByDoor")] + r"""
+void test(){
+    std::vector<Candidate> points;
+    for(int i=0;i<48;++i) points.push_back({{float(i*11),0,0},float(i)});
+    for(int ties:{0,1}) {
+        std::reverse(points.begin(),points.end());
+        if(ties)for(auto& p:points)p.totalDist=std::floor(p.totalDist/2);
+        auto sorted=points;
+        std::ranges::sort(sorted,{},&Candidate::totalDist);
+        for(int open=-1;open<48;++open){
+            std::vector<int> expected;
+            std::optional<float> dist;
+            for(const auto& p:sorted){
+                if(expected.size()==24)break;
+                int x=(int)p.floorPoint.x;
+                if(std::ranges::any_of(expected,[&](int prev){return std::abs(x-prev)<=20;}))continue;
+                expected.push_back(x);
+                if(x==open*11){dist=p.totalDist;break;}
+            }
+            calls.clear();
+            assert(probe(points,open*11)==dist && calls==expected);
+        }
+    }
+    assert(!probe({},0));
+}
+}
 namespace clip_reuse {
 namespace RE {
 struct Control {float weight;};
 struct hkbClipGenerator {const char* animationName;float localTime;Control* animationControl;};
 struct hkStringPtr {static constexpr uintptr_t kManaged=1;};
 }
-struct ActiveClip {RE::hkbClipGenerator* generator;std::string animationName;float localTime;float weight;};
+struct ActiveClip {RE::hkbClipGenerator* generator;std::string animationName;float localTime;float weight;int32_t nodeIndex{};};
 void capture(std::vector<ActiveClip>& a_clips, std::vector<RE::hkbClipGenerator*> inputs) {
 """ + animation[animation.index("        size_t captured = 0;"):animation.index(
-    "        for (const auto& activeNode : *activeNodes)", animation.index("        size_t captured = 0;"))] + r"""
-    for(auto* input:inputs) addClip(input);
+    "        for (int32_t i = 0; i < activeNodes->size()", animation.index("        size_t captured = 0;"))] + r"""
+    int32_t index=0;for(auto* input:inputs) addClip(input,index++);
     a_clips.resize(captured);
 }
 void test(){
@@ -225,6 +399,7 @@ void test(){
     RE::hkbClipGenerator a{name,1.0f,nullptr},b{other,1.5f,&control};
     capture(clips,{&a,&a,&b,nullptr});
     assert(clips.size()==2 && clips[0].animationName==name && clips[1].weight==.75f);
+    assert(clips[0].nodeIndex==0 && clips[1].nodeIndex==2);
     b.animationName=name;b.localTime=3.0f;
     capture(clips,{&b,&b});
     assert(clips.size()==1 && clips[0].generator==&b && clips[0].localTime==3.0f && clips[0].animationName==name);
@@ -232,7 +407,7 @@ void test(){
     assert(clips.empty());
 }
 }
-int main(){verifySelection();synchronization::test();spatial::test();clip_reuse::test();}
+int main(){placement::test();panel::test();access_order::test();verifySelection();synchronization::test();spatial::test();clip_reuse::test();}
 """
 
 with tempfile.TemporaryDirectory(prefix="pplus-hotpaths-") as work:

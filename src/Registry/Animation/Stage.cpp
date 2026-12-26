@@ -51,6 +51,7 @@ namespace Registry::Animation
     void Stage::Load(const YAML::Node& a_node)
     {
         if (auto annotations = a_node["annotations"]; annotations.IsDefined()) {
+            similarityMask.store(invalidMask, std::memory_order_relaxed);
             tags.Load(annotations);
         }
         for (size_t i = 0; i < positions.size(); i++) {
@@ -58,6 +59,37 @@ namespace Registry::Animation
                 positions[i].Load(node);
             }
         }
+    }
+
+    uint16_t Stage::GetSimilarityMask() const
+    {
+        const auto cached = similarityMask.load(std::memory_order_relaxed);
+        if (cached != invalidMask)
+            return cached;
+        // Keep the same tag order as sslThreadModel.CheckSpecificStageTags.
+        static const std::array<RE::BSFixedString, 13> keys{
+            "Oral", "Vaginal", "Anal", "Furniture", "Toys", "Magic", "Lying",
+            "Standing", "Forced", "Unconscious", "PosTagged", "PosFast", "PosSlow"
+        };
+        uint16_t mask = 0;
+        for (size_t i = 0; i < keys.size(); ++i) {
+            if (tags.HasTag(keys[i]))
+                mask |= static_cast<uint16_t>(1u << i);
+        }
+        similarityMask.store(mask, std::memory_order_relaxed);
+        return mask;
+    }
+
+    bool Stage::AddAnnotation(const RE::BSFixedString& a_tag)
+    {
+        similarityMask.store(invalidMask, std::memory_order_relaxed);
+        return tags.AddAnnotation(a_tag);
+    }
+
+    bool Stage::RemoveAnnotation(const RE::BSFixedString& a_tag)
+    {
+        similarityMask.store(invalidMask, std::memory_order_relaxed);
+        return tags.RemoveAnnotation(a_tag);
     }
 
     RE::BSFixedString Stage::GetAnimationEvent(size_t n) const

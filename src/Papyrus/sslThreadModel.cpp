@@ -509,24 +509,6 @@ namespace Papyrus::ThreadModel
         return selected ? selected->GetId() : RE::BSFixedString{};
     }
 
-    namespace
-    {
-        uint16_t SimilarityMask(const Registry::TagData& a_tags)
-        {
-            // Keep the same tag order as sslThreadModel.CheckSpecificStageTags.
-            static const std::array<RE::BSFixedString, 13> keys{
-                "Oral", "Vaginal", "Anal", "Furniture", "Toys", "Magic", "Lying",
-                "Standing", "Forced", "Unconscious", "PosTagged", "PosFast", "PosSlow"
-            };
-            uint16_t mask = 0;
-            for (size_t i = 0; i < keys.size(); ++i) {
-                if (a_tags.HasTag(keys[i]))
-                    mask |= static_cast<uint16_t>(1u << i);
-            }
-            return mask;
-        }
-    }
-
     std::vector<RE::BSFixedString> FindSimilarSceneStageImpl(QUESTARGS)
     {
         std::vector<RE::BSFixedString> result(2);
@@ -538,7 +520,7 @@ namespace Papyrus::ThreadModel
 
         const auto* library = Registry::Library::GetSingleton();
         uint16_t wanted = 0;
-        library->ReadScene(current, [&](const auto*) { wanted = SimilarityMask(stage->GetTags()); });
+        library->ReadScene(current, [&](const auto*) { wanted = stage->GetSimilarityMask(); });
         for (const auto* candidate : instance->GetThreadScenes()) {
             if (candidate->GetId() == current->GetId())
                 continue;
@@ -549,7 +531,7 @@ namespace Papyrus::ThreadModel
             library->ReadScene(scene, [&](const auto*) {
                 size_t index = 0;
                 scene->ForEachStage([&](const auto* next) {
-                    if (index++ < 2 || SimilarityMask(next->GetTags()) != wanted)
+                    if (index++ < 2 || next->GetSimilarityMask() != wanted)
                         return false;
                     result[0] = scene->GetId();
                     result[1] = next->GetId();

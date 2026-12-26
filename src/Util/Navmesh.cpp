@@ -402,15 +402,33 @@ namespace Util::World
             return std::nullopt;
         }
 
-        std::ranges::sort(candidates, {}, &Candidate::totalDist);
-
-        auto refFilter = ignoredRefs;
+        std::vector<const RE::TESObjectREFR*> refFilter;
+        refFilter.reserve(ignoredRefs.size() + 1);
+        refFilter.assign(ignoredRefs.begin(), ignoredRefs.end());
         refFilter.push_back(a_furnitureRef);
 
         constexpr std::size_t MAX_ACCESS_CHECKS = 24;
         constexpr float FAILED_CLUSTER_RADIUS_SQ = 20.0f * 20.0f;
         std::array<RE::NiPoint3, MAX_ACCESS_CHECKS> failedPoints;
         std::size_t checks = 0;
+        const auto accessible = [&](const Candidate& candidate) {
+            if (HasUnobstructedAccess(candidate.floorPoint, a_targetPos, refFilter))
+                return true;
+            failedPoints[checks++] = candidate.floorPoint;
+            return false;
+        };
+        // Probe the unique minimum before sorting. Ties keep the original sort order
+        // because the first failed probe controls which nearby points are skipped.
+        if (candidates.size() > 1) {
+            const auto best = std::ranges::min_element(candidates, {}, &Candidate::totalDist);
+            if (std::ranges::none_of(std::next(best), candidates.end(), [&](const Candidate& other) {
+                    return other.totalDist == best->totalDist;
+                })) {
+                if (accessible(*best))
+                    return best->totalDist;
+            }
+            std::ranges::sort(candidates, {}, &Candidate::totalDist);
+        }
         for (const auto& cand : candidates) {
             if (checks >= MAX_ACCESS_CHECKS) {
                 break;
@@ -421,11 +439,8 @@ namespace Util::World
             if (nearFailed) {
                 continue;
             }
-            ++checks;
-            if (HasUnobstructedAccess(cand.floorPoint, a_targetPos, refFilter)) {
+            if (accessible(cand))
                 return cand.totalDist;
-            }
-            failedPoints[checks - 1] = cand.floorPoint;
         }
         return std::nullopt;
     }

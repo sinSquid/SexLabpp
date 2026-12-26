@@ -218,23 +218,26 @@ namespace Registry
         const auto owner = scenePackages.find(a_scene);
         const auto package = owner == scenePackages.end() ? nullptr : owner->second;
         // A throwing callback might have modified the scene before it failed.
-        ++sceneEditRevision;
+        const auto previousRevision = a_scene->GetLastEditRevision();
+        a_scene->lastEditRevision.store(++sceneEditRevision, std::memory_order_relaxed);
         if (package)
             ++package->editGeneration;
         const bool changed = a_func(const_cast<Animation::Scene*>(a_scene));
-        if (package && !changed)
-            --package->editGeneration;
+        if (!changed) {
+            --sceneEditRevision;
+            a_scene->lastEditRevision.store(previousRevision, std::memory_order_relaxed);
+            if (package)
+                --package->editGeneration;
+        }
         return changed;
     }
 
     void Library::EditScene(const Registry::Animation::Scene* a_scene, const std::function<void(Animation::Scene*)>& a_func)
     {
-        std::unique_lock lock{ _mScenes };
-        ++sceneEditRevision;
-        if (const auto owner = scenePackages.find(a_scene); owner != scenePackages.end())
-            ++owner->second->editGeneration;
-        const auto scene = const_cast<Animation::Scene*>(a_scene);
-        a_func(scene);
+        EditSceneIfChanged(a_scene, [&](auto* scene) {
+            a_func(scene);
+            return true;
+        });
     }
 
     bool Library::ForEachPackage(std::function<bool(const Animation::AnimPack*)> a_visitor) const

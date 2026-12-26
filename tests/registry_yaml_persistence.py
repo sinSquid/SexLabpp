@@ -80,6 +80,8 @@ struct Scene {
     std::vector<int> positions{0, 1};
     bool privateScene{false};
     std::string tag{"tag"};
+    mutable std::atomic<uint64_t> lastEditRevision{};
+    auto GetLastEditRevision()const{return lastEditRevision.load();}
     bool IsPrivate() const { return privateScene; }
     bool IsEnabled() const { return enabled; }
     bool IsCompatibleTags(const struct TagDetails& tags) const;
@@ -268,6 +270,8 @@ void testDuplicateIdsAcrossSettingsFiles(const fs::path& directory) {
     writeBytes(directory/"OTHER_h.yaml","same_id: {enabled: false}");
     lib.InitializeSceneSettings();
     assert(!winner->enabled && shadowed->enabled);
+    assert(winner->lastEditRevision.load()==lib.sceneEditRevision);
+    assert(shadowed->lastEditRevision.load()<lib.sceneEditRevision);
 }
 
 void testIncrementalScenes(const fs::path& directory) {
@@ -310,7 +314,10 @@ void testIncrementalScenes(const fs::path& directory) {
     assert(library.SaveScenes() && writes==2);
     assert(ReadRegistryYaml(groupFile).value()["x"]["enabled"].as<bool>());
     assert(library.SaveScenes() && writes==2);
+    const auto unchangedRevision = winner->lastEditRevision.load();
     library.EditScene(unique,[](Scene* s){s->enabled=false;});
+    assert(unique->lastEditRevision.load()==library.sceneEditRevision);
+    assert(winner->lastEditRevision.load()==unchangedRevision);
     assert((library.GetByTags(2,{"tag"})==std::vector<const Scene*>{winner}));
     afterSnapshot=[&]{library.EditScene(unique,[](Scene* s){s->enabled=true;});};
     assert(library.SaveScenes() && writes==3);
@@ -332,7 +339,10 @@ void testIncrementalScenes(const fs::path& directory) {
     assert(library.SaveScenes() && writes==8);
     const auto keepEnabled=[](Scene* s){if(s->enabled)return false;s->enabled=true;return true;};
     assert(!library.EditSceneIfChanged("absent",keepEnabled).has_value());
+    const auto revision=library.sceneEditRevision;
+    const auto beforeNoOp=library.sceneMap.at("b")->GetLastEditRevision();
     assert(library.EditSceneIfChanged("b",keepEnabled)==false);
+    assert(library.sceneEditRevision==revision && library.sceneMap.at("b")->GetLastEditRevision()==beforeNoOp);
     assert(library.SaveScenes() && writes==8);
     assert(library.EditSceneIfChanged("b",[](Scene* s){s->enabled=false;return true;})==true);
     failWrite=true;

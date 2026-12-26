@@ -284,6 +284,7 @@ namespace Registry
                     }
                     if (target && applied.insert(target).second) {
                         try {
+                            target->lastEditRevision.store(sceneEditRevision, std::memory_order_relaxed);
                             target->Load(entry.second);
                         } catch (const YAML::Exception& e) {
                             logger::error("InitializeScenes: Invalid settings for scene {} in {}: {}", id, filename, e.what());

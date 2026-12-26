@@ -121,8 +121,15 @@ namespace Thread::Interface
 
         const auto scenes = inst->GetThreadScenes();
         const auto revision = lib->GetSceneEditRevision();
-        if (_setupTicket == inst->GetSetupTicket() && _editRevision == revision &&
-            std::ranges::equal(scenes, _sourceScenes)) {
+        if (_setupTicket == inst->GetSetupTicket() && std::ranges::equal(scenes, _sourceScenes)) {
+            // Names, IDs and packages are immutable. Refresh every copy of an edited scene.
+            if (_editRevision != revision) {
+                for (auto& entry : _entries) {
+                    if (entry.scene->GetLastEditRevision() > _editRevision)
+                        lib->ReadScene(entry.scene, [&](const auto*) { entry.RefreshTagsLocked(); });
+                }
+                _editRevision = revision;
+            }
             // The list is name-sorted except for the active entries at its front.
             const auto split = std::ranges::find(_entries, false, &SceneEntry::isActive);
             if (split != _entries.begin() && _entries.front().scene == active)
