@@ -39,6 +39,8 @@ namespace Thread::Interface
                 continue;
             ActorEnjBar bar;
             bar.formId = actor->GetFormID();
+            bar.phaseA = PhaseFromId(bar.formId, 0x68E31DA4u);
+            bar.phaseB = PhaseFromId(bar.formId, 0xB7E15162u);
             std::snprintf(bar.name, sizeof(bar.name), "%s", actor->GetName());
             if (actor->IsPlayerRef())
                 _bars.insert(_bars.begin(), bar);
@@ -190,14 +192,13 @@ namespace Thread::Interface
         return layout;
     }
 
-    void EnjBarsOverlay::Render(SceneHUD& a_hud)
+    void EnjBarsOverlay::Render(SceneHUD& a_hud, bool a_showInterText)
     {
         if (_bars.empty())
             return;
         auto& scale = a_hud.GetScale();
 
-        const auto threadModel = a_hud.GetThreadModelScript();
-        const bool showInterText = threadModel && Script::GetTrivialProperty<bool>(threadModel, "VarUI_EnjInterText");
+        const bool showInterText = a_showInterText;
         const float deltaTime = ImGuiMCP::GetIO()->DeltaTime;
         const float animationDelta = std::min(deltaTime, 0.1f);
 
@@ -295,14 +296,21 @@ namespace Thread::Interface
 
             // enjoyment value (right)
             SetWindowFontSize(valFt);
-            char valBuf[12];
-            std::snprintf(valBuf, sizeof(valBuf), "%d",
-                static_cast<int>(std::round(b.enjoyment)));
+            const int rounded = static_cast<int>(std::round(b.enjoyment));
+            const auto* font = ImGuiMCP::GetFont();
+            const auto size = ImGuiMCP::GetFontSize();
+            if (!b.valueText[0] || rounded != b.displayedValue || font != b.valueFont || size != b.valueFontSize) {
+                b.displayedValue = rounded;
+                b.valueFont = font;
+                b.valueFontSize = size;
+                std::snprintf(b.valueText, sizeof(b.valueText), "%d", rounded);
+                b.valueWidth = ImGuiMCP::CalcTextSize(b.valueText).x;
+            }
             const ImGuiMCP::ImU32 valCol = b.enjoyment < 0.0f ? UI::Theme::Enjoyment.negativeHigh : UI::Theme::Color.textSecondary;
-            const float valX = rowStart.x + zoneW - ImGuiMCP::CalcTextSize(valBuf).x - lblPad;
+            const float valX = rowStart.x + zoneW - b.valueWidth - lblPad;
             ImGuiMCP::ImDrawListManager::PushClipRect(dl,
                 ImGuiMCP::ImVec2{ valueMinX, rowStart.y }, ImGuiMCP::ImVec2{ rowStart.x + zoneW, rowMaxY }, true);
-            DrawTextShadowed(dl, ImGuiMCP::ImVec2{ valX, rowStart.y + lblPad }, valCol, valBuf);
+            DrawTextShadowed(dl, ImGuiMCP::ImVec2{ valX, rowStart.y + lblPad }, valCol, b.valueText);
             ImGuiMCP::ImDrawListManager::PopClipRect(dl);
 
             // interaction string (centre)
@@ -400,15 +408,19 @@ namespace Thread::Interface
                     const float frequencyFactor = (0.5f + subtle * 0.4f + strong * 1.4f) * UI::Theme::Enjoyment.waveSpeed;
                     const float desiredAmplitude = scale.Px(0.75f + SmoothStep(50.0f, 82.0f, b.enjoyment) * 0.5f + strong * 1.75f) * UI::Theme::Enjoyment.waveIntensity;
                     const float edgeAmplitude = std::min(desiredAmplitude, std::max(fillW - capRadius - 0.5f, 0.0f) * 0.5f);
-                    const float phaseA = PhaseFromId(b.formId, 0x68E31DA4u);
-                    const float phaseB = PhaseFromId(b.formId, 0xB7E15162u);
+                    const float phaseA = b.phaseA;
+                    const float phaseB = b.phaseB;
                     const float time = static_cast<float>(now);
+                    const float wavePhaseA = 1.6f * frequencyFactor * time + phaseA;
+                    const float wavePhaseB = 3.9f * frequencyFactor * time + phaseB;
                     const auto edgeOffset = [&](float a_yFraction) {
+                        if (edgeAmplitude == 0.0f)
+                            return 0.0f;
                         const float yPhase = a_yFraction * 100.0f * UI::Theme::Enjoyment.waveSpatialFrequency;
                         return edgeAmplitude *
-                               (0.7f * std::sin(1.6f * frequencyFactor * time + phaseA + yPhase * 0.06f) +
+                               (0.7f * std::sin(wavePhaseA + yPhase * 0.06f) +
                                    0.4f * UI::Theme::Enjoyment.waveSecondaryStrength *
-                                       std::sin(3.9f * frequencyFactor * time + phaseB - yPhase * 0.09f));
+                                       std::sin(wavePhaseB - yPhase * 0.09f));
                     };
 
                     constexpr int edgeSamples = 16;

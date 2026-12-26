@@ -156,9 +156,13 @@ class SceneQueries(unittest.TestCase):
                     self.reads += 1
                 return super().__getitem__(key)
 
+        def collect(valid, aliases, limit, first, preserveMask):
+            return call("sslVoiceSlots", "CollectVoiceSlots", dict(
+                Valid=valid, aliases=aliases, limit=limit, first=first, preserveMask=preserveMask,
+                PapyrusUtil=NS(CountBool=lambda a,v:a.count(v)),
+                sslUtility=NS(VoiceArray=lambda n:Array([None]*n))))[0]
         env = Env(Valid=Array([True,False,True,True]),Slotted=4,
-                  PapyrusUtil=NS(CountBool=lambda a,v:a.count(v)),
-                  sslUtility=NS(VoiceArray=lambda n:Array([None]*n)),GetNthAlias=lambda i:i)
+                  CollectVoiceSlots=collect, GetAliases=lambda:Array(range(4)))
         result, _ = call('sslVoiceSlots','GetList',env)
         self.assertEqual(result,[3,2,0])
         self.assertEqual(env.reads,1)
@@ -181,14 +185,21 @@ class SceneQueries(unittest.TestCase):
                         self.assertTrue(mask[index])
                         reads.append(index)
                         return index
-                    result,_ = call('sslVoiceSlots','GetList',dict(Valid=mask,Slotted=slots,
-                        Utility=NS(RandomInt=choose),PapyrusUtil=NS(CountBool=lambda a,v:a.count(v)),
-                        sslUtility=NS(VoiceArray=lambda n:Array([None]*n)),GetNthAlias=read_slot))
-                    survivors = [i for i,v in enumerate(mask[:slots]) if v]
-                    self.assertEqual(len(survivors),min(100,sum(initial[:slots])))
-                    self.assertEqual(reads,survivors)
-                    self.assertEqual(result or [],survivors[::-1])
-                    self.assertEqual(mask[slots:],initial[slots:])
+                    class Aliases(Array):
+                        def __getitem__(self, index):
+                            return read_slot(index)
+                    def collect(valid, aliases, limit, first, preserveMask):
+                        return call("sslVoiceSlots", "CollectVoiceSlots", dict(
+                            Valid=valid, aliases=aliases, limit=limit,first=first,preserveMask=preserveMask,
+                            Utility=NS(RandomInt=choose), PapyrusUtil=NS(
+                                CountBool=lambda a,v:a.count(v),ResizeBoolArray=lambda a,n:Mask(a[:n])),
+                            sslUtility=NS(VoiceArray=lambda n:Array([None]*n))))[0]
+                    result,_ = call("sslVoiceSlots","GetList",dict(Valid=mask,Slotted=slots,
+                        GetAliases=lambda:Aliases(range(slots)),CollectVoiceSlots=collect))
+                    self.assertEqual(mask, initial)
+                    self.assertEqual(len(reads),min(100,sum(initial[:slots])))
+                    self.assertEqual(reads,sorted(set(reads)))
+                    self.assertEqual(result or [],reads[::-1])
 
     def test_reset_deadline_and_load(self):
         env = dict(Utility=NS(GetCurrentRealTime=lambda:35), _nextSceneResetAt=35.5,

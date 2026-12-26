@@ -42,14 +42,9 @@ namespace Thread::Interface
         auto inst = a_hud.GetThreadInstance();
         if (!inst)
             return;
-        const auto* cur = inst->GetActiveScene();
-        const auto scenes = inst->GetThreadScenes();
-        auto choices = scenes | std::views::filter([cur](const auto* scene) { return scene != cur; });
-        const auto count = std::ranges::distance(choices);
-        if (count == 0)
+        const auto* selected = inst->PickOtherScene();
+        if (!selected)
             return;
-        const auto index = Random::draw<std::size_t>(0, static_cast<std::size_t>(count - 1));
-        const auto* selected = *std::ranges::next(choices.begin(), static_cast<std::ptrdiff_t>(index));
         Script::DispatchMethodCall(a_hud.GetThreadScript(), "ResetScene",
             a_hud.GetCallback(), RE::BSFixedString{ selected->GetId() });
     }

@@ -88,6 +88,30 @@ namespace Registry
         bool ReadScene(const RE::BSFixedString& a_id, const std::function<void(const Animation::Scene*)>& a_func) const;
         void ReadScene(const Animation::Scene* a_scene, const std::function<void(const Animation::Scene*)>& a_func) const;
 
+        // Resolve in input order, including duplicate IDs. Never invoke VM code under the lock.
+        template <typename Visitor>
+        bool ReadSceneIds(std::span<const RE::BSFixedString> ids, Visitor&& visit) const
+        {
+            while (!ids.empty()) {
+                const auto chunk = ids.first(std::min<size_t>(32, ids.size()));
+                const std::shared_lock lock{ _mScenes };
+                for (const auto& id : chunk) {
+                    const auto it = sceneMap.find(id);
+                    if (it == sceneMap.end())
+                        return false;
+                    visit(static_cast<const Animation::Scene*>(it->second));
+                }
+                ids = ids.subspan(chunk.size());
+            }
+            return true;
+        }
+
+        uint64_t GetSceneEditRevision() const
+        {
+            const std::shared_lock lock{ _mScenes };
+            return sceneEditRevision;
+        }
+
         // Bound the time writers wait. Visitors must not re-enter the registry.
         template <typename Visitor>
         void ReadSceneBatch(std::span<const Animation::Scene* const> batch, Visitor&& visit) const
@@ -187,6 +211,7 @@ namespace Registry
       private:
         bool EditSceneIfChangedLocked(const Animation::Scene* a_scene, const std::function<bool(Animation::Scene*)>& a_func);
         mutable std::shared_mutex _mScenes{};
+        uint64_t sceneEditRevision{};
         mutable std::mutex _sceneSaveMutex;
         using SceneCountIndex = std::array<std::vector<const Animation::Scene*>, ActorFragment::MAX_ACTOR_COUNT + 1>;
         std::optional<SceneCountIndex> scenesByActorCount;

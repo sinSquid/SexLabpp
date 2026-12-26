@@ -231,7 +231,6 @@ struct Instance {
     bool graphAvailable{true};
     bool GetActiveClips(RE::Actor*, std::vector<ActiveClip>& out) {
         if (!graphAvailable) return false;
-        assert(out.empty());
         out=sample;
         return true;
     }

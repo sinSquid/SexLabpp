@@ -578,20 +578,26 @@ namespace Thread
 
         const auto activeNodes = *reinterpret_cast<RE::hkArray<RE::hkbNodeInfo>**>(&animationGraph->behaviorGraph->activeNodes);
         if (!activeNodes) {
+            a_clips.clear();
             return true;
         }
 
+        // Only the prefix belongs to this sample. Reuse owned string capacity,
+        // never a pointer into a behavior graph after releasing its lock.
+        size_t captured = 0;
         const auto addClip = [&](RE::hkbClipGenerator* a_clip) {
-            if (!a_clip || std::ranges::contains(a_clips, a_clip, &ActiveClip::generator)) {
+            if (!a_clip || std::ranges::contains(std::span{ a_clips }.first(captured), a_clip, &ActiveClip::generator)) {
                 return;
             }
             const auto animationNameAddress = std::bit_cast<std::uintptr_t>(a_clip->animationName) & ~std::uintptr_t{ RE::hkStringPtr::kManaged };
             const auto animationName = reinterpret_cast<const char*>(animationNameAddress);
-            a_clips.emplace_back(
-                a_clip,
-                animationName ? std::string{ animationName } : std::string{},
-                a_clip->localTime,
-                a_clip->animationControl ? a_clip->animationControl->weight : 1.0f);
+            if (captured == a_clips.size())
+                a_clips.emplace_back();
+            auto& clip = a_clips[captured++];
+            clip.generator = a_clip;
+            clip.animationName.assign(animationName ? animationName : "");
+            clip.localTime = a_clip->localTime;
+            clip.weight = a_clip->animationControl ? a_clip->animationControl->weight : 1.0f;
         };
 
         for (const auto& activeNode : *activeNodes) {
@@ -604,6 +610,7 @@ namespace Thread
                 addClip(synchronizedClip->clipGenerator);
             }
         }
+        a_clips.resize(captured);
         return true;
     }
 
@@ -701,11 +708,13 @@ namespace Thread
                 pending.retryDelay = 0.1f;
                 continue;
             }
-            VRAnimObjects::Apply(pending.actor, pending.event.c_str(), activeStage->GetPositions()[pending.position].GetOffset().ApplyReturn(baseCoordinates));
+            if (REL::Module::IsVR() && pending.actor->IsPlayerRef()) {
+                VRAnimObjects::Apply(pending.actor, pending.event.c_str(), activeStage->GetPositions()[pending.position].GetOffset().ApplyReturn(baseCoordinates));
+            }
             pending.transitionAcknowledged = true;
             const auto readinessElapsed = pending.elapsed;
             pending.elapsed = 0.0f;
-            logger::info("Actor {:X} accepted animation event {} after {} dispatch attempt(s), {} readiness check(s), and {:.3f}s.", pending.actor->GetFormID(), pending.event, pending.dispatchAttempts, pending.readinessChecks, readinessElapsed);
+            logger::debug("Actor {:X} accepted animation event {} after {} dispatch attempt(s), {} readiness check(s), and {:.3f}s.", pending.actor->GetFormID(), pending.event, pending.dispatchAttempts, pending.readinessChecks, readinessElapsed);
         }
     }
 
@@ -754,9 +763,9 @@ namespace Thread
     void Instance::ReleaseAnimations()
     {
         std::vector<RE::BSAnimationGraphManagerPtr> graphManagers;
-        std::vector<std::unique_ptr<RE::BSSpinLockGuard>> locks;
+        // Construct guards in their final slots; moving a guard could unlock the graph.
+        std::vector<std::optional<RE::BSSpinLockGuard>> locks(pendingAnimations.size());
         graphManagers.reserve(pendingAnimations.size());
-        locks.reserve(pendingAnimations.size());
 
         for (const auto& pending : pendingAnimations) {
             if (!pending.playbackHeld) {
@@ -769,7 +778,7 @@ namespace Thread
                 continue;
             }
             graphManagers.emplace_back(graphManager);
-            locks.emplace_back(std::make_unique<RE::BSSpinLockGuard>(graphManager->GetRuntimeData().updateLock));
+            locks[graphManagers.size() - 1].emplace(graphManager->GetRuntimeData().updateLock);
         }
 
         for (size_t i = 0; i < pendingAnimations.size(); i++) {
@@ -814,33 +823,35 @@ namespace Thread
         constexpr float minimumClipWeight = 0.01f;
         constexpr float minimumTimeChange = 0.0001f;
         auto& clips = a_pending.currentClips;
-        clips.clear();
         if (!GetActiveClips(a_pending.actor, clips)) {
+            clips.clear();
             a_pending.observedClips.clear();
             return;
         }
 
-        std::erase_if(clips, [&](const ActiveClip& clip) {
+        // Keep all eligible candidates for the next sample, even after a hold succeeds.
+        size_t kept = 0;
+        for (auto& clip : clips) {
             if (clip.animationName.empty() || clip.weight <= minimumClipWeight)
-                return true;
+                continue;
             const auto last = std::ranges::find(a_pending.observedClips, clip.generator, &ActiveClip::generator);
-            if (last != a_pending.observedClips.end() && last->animationName == clip.animationName)
-                return false;  // A restarted clip may have advanced past its pre-dispatch time.
-            const auto before = std::ranges::find(a_pending.previousClips, clip.generator, &ActiveClip::generator);
-            return before != a_pending.previousClips.end() && before->animationName == clip.animationName &&
-                   !(clip.localTime + minimumTimeChange < before->localTime);
-        });
-        for (const auto& clip : clips) {
-            const auto last = std::ranges::find(a_pending.observedClips, clip.generator, &ActiveClip::generator);
-            if (last != a_pending.observedClips.end() && last->animationName == clip.animationName &&
-                std::abs(clip.localTime - last->localTime) > minimumTimeChange) {
-                a_pending.observedGenerator = clip.generator;
-                if (HoldAnimation(a_pending)) {
-                    logger::info("Actor {:X} held animation clip {} for synchronization.", a_pending.actor->GetFormID(), clip.animationName);
-                    break;
+            if (last != a_pending.observedClips.end() && last->animationName == clip.animationName) {
+                if (!a_pending.playbackHeld && std::abs(clip.localTime - last->localTime) > minimumTimeChange) {
+                    a_pending.observedGenerator = clip.generator;
+                    if (HoldAnimation(a_pending))
+                        logger::debug("Actor {:X} held animation clip {} for synchronization.", a_pending.actor->GetFormID(), clip.animationName);
                 }
+            } else {
+                const auto before = std::ranges::find(a_pending.previousClips, clip.generator, &ActiveClip::generator);
+                if (before != a_pending.previousClips.end() && before->animationName == clip.animationName &&
+                    !(clip.localTime + minimumTimeChange < before->localTime))
+                    continue;
             }
+            if (&clip != &clips[kept])
+                clips[kept] = std::move(clip);
+            ++kept;
         }
+        clips.resize(kept);
         a_pending.observedClips.swap(clips);
     }
 
@@ -864,13 +875,13 @@ namespace Thread
             return;
         }
 
-        const auto player = RE::PlayerCharacter::GetSingleton();
         if (!pendingRecoveries.empty()) {
             UpdatePendingRecoveries(a_delta);
             return;
         }
 
         if (playerSheathePending) {
+            const auto player = RE::PlayerCharacter::GetSingleton();
             playerSheatheElapsed += a_delta;
             const auto weaponState = player ? player->AsActorState()->GetWeaponState() : RE::WEAPON_STATE::kSheathed;
             const bool sheathed = player && weaponState == RE::WEAPON_STATE::kSheathed;
@@ -912,6 +923,9 @@ namespace Thread
                 }
             }
         }
+
+        if (pendingAnimations.empty())
+            return;
 
         bool retryStart = false;
         for (auto& pending : pendingAnimations) {
@@ -964,7 +978,7 @@ namespace Thread
                 ReassertPlacement(pending.position, false);
             }
             ReleaseAnimations();
-            logger::info("Released {} synchronized animation clips.", pendingAnimations.size());
+            logger::debug("Released {} synchronized animation clips.", pendingAnimations.size());
             pendingAnimations.clear();
             StartFixedLengthTimer();
             const auto scriptObject = Script::GetScriptObject(linkedQst, "sslThreadModel");
@@ -986,6 +1000,8 @@ namespace Thread
             std::unique_ptr<RE::BSSpinLockGuard> lock;
         };
         std::vector<LockedGraph> lockedGraphs;
+        if (speedChanged)
+            lockedGraphs.reserve(positions.size());
 
         for (auto& position : positions) {
             if (!speedChanged && !position.playbackSpeedPending) {

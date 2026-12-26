@@ -212,18 +212,24 @@ namespace Thread::Interaction::NiSurface
     {
         if (!_hasScenes.load(std::memory_order_acquire) || Util::IsGamePausedOrFrozen())
             return;
+        // All registry mutations hold the instance state lock. Keep it through
+        // the frame so registered scenes stay alive while updating geometry.
         const auto stateLock = Instance::LockState();
-        std::scoped_lock lock{ _mutex };
         if (scenes.empty())
             return;
         auto& hud = Interface::SceneHUD::GetSingleton();
-        hud.DebugNodeDrawBeginFrame();
         const auto* linkedThread = hud.GetLinkedThread();
-        const bool drawNodes = hud.IsDebugNodeDrawEnabled();
+        const bool drawNodes = linkedThread && hud.IsDebugNodeDrawEnabled();
+        if (drawNodes)
+            hud.DebugNodeDrawBeginFrame();
+        else if (_drawingNodes)
+            hud.DebugNodeDrawClear();
+        _drawingNodes = drawNodes;
         for (auto&& [id, scene] : scenes) {
             scene->UpdateInteractions(a_delta, drawNodes && linkedThread && id == linkedThread->GetFormID());
         }
-        hud.DebugNodeDrawPublish();
+        if (drawNodes)
+            hud.DebugNodeDrawPublish();
     }
 
     std::shared_ptr<Scene> Manager::Get(RE::FormID a_id)
@@ -276,6 +282,7 @@ namespace Thread::Interaction::NiSurface
         scenes.erase(where);
         if (scenes.empty()) {
             _hasScenes.store(false, std::memory_order_release);
+            _drawingNodes = false;
             Interface::SceneHUD::GetSingleton().DebugNodeDrawClear();
         }
     }

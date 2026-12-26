@@ -15,6 +15,9 @@ String Function GetActiveScene() native
 String Function GetActiveStage() native
 ; Scene set of the active scene
 String[] Function GetPlayingScenes() native
+bool Function UseNativeSceneSearch() native
+String Function PickOtherScene() native
+String[] Function FindSimilarSceneStageImpl() native
 
 Function StopAnimation()
 	EndAnimation()
@@ -2806,6 +2809,10 @@ bool Function ThreadWaitsForOrgasm()
 EndFunction
 
 string[] Function FindSimilarSceneStage()
+	If (UseNativeSceneSearch())
+		return FindSimilarSceneStageImpl()
+	EndIf
+	; A derived controller may override the scene list or stage tag comparison.
 	string[] ret = Utility.CreateStringArray(2, "")
 	string PlayingScene = GetActiveScene()
 	string PlayingStage = GetActiveStage()

@@ -41,8 +41,8 @@ class ThreadReviewRegressions(unittest.TestCase):
         update = function('src/Thread/ThreadAnimation.cpp', 'void Instance::UpdatePendingAnimations(')
         self.assertIn('CheckPlaybackProgress(pending);', update)
         sample = function('src/Thread/ThreadAnimation.cpp', 'void Instance::CheckPlaybackProgress(')
-        self.assertLess(sample.index('clips.clear()'), sample.index('GetActiveClips(a_pending.actor, clips)'))
-        self.assertRegex(sample, r'if \(!GetActiveClips\(a_pending.actor, clips\)\) \{\s*a_pending.observedClips.clear\(\);\s*return;')
+        self.assertIn('a_clips.resize(captured);', function('src/Thread/ThreadAnimation.cpp', 'bool Instance::GetActiveClips('))
+        self.assertRegex(sample, r'if \(!GetActiveClips\(a_pending.actor, clips\)\) \{\s*clips.clear\(\);\s*a_pending.observedClips.clear\(\);\s*return;')
         self.assertLess(sample.index('HoldAnimation(a_pending)'), sample.index('a_pending.observedClips.swap(clips)'))
 
     def test_placement_preconditions_alias_lock_and_annotation_snapshot(self):
@@ -159,7 +159,7 @@ class ThreadReviewRegressions(unittest.TestCase):
 
     def test_hud_render_and_mutation_share_state_guard(self):
         path = 'src/Thread/Interface/SceneHUD.cpp'
-        for name in ('void SceneHUD::Render()', 'void SceneHUD::Init(', 'void SceneHUD::Destroy()',
+        for name in ('void SceneHUD::Render(', 'void SceneHUD::Init(', 'void SceneHUD::Destroy()',
                      'void SceneHUD::SetFocus(', 'void SceneHUD::UpdateEnjoyment(',
                      'void SceneHUD::UpdateHighlightedPartner(', 'void SceneHUD::RebuildSceneList()',
                      'void SceneHUD::DebugNodeDrawBeginFrame()'):
@@ -174,7 +174,7 @@ class ThreadReviewRegressions(unittest.TestCase):
         hud = 'src/Thread/Interface/SceneHUD.cpp'
         lookup = function(hud, 'SceneHUD::GetThreadModelScript()')
         self.assertLess(lookup.index('return _threadScript'), lookup.index('GetScriptObject'))
-        render = function(hud, 'void SceneHUD::Render()')
+        render = function(hud, 'void SceneHUD::Render(')
         self.assertEqual(render.count('GetThreadModelScript()'), 1)
         self.assertNotIn('instance->GetThreadProperty', render)
         self.assertIn('GetTrivialProperty<bool>(model, "ElementUI_EnjBars")', render)
@@ -189,7 +189,8 @@ class ThreadReviewRegressions(unittest.TestCase):
         self.assertLess(enabled.index('!_elements || !_renderEnabled || _externalSceneSelect'),
                         enabled.index('GetThreadInstance()'))
         frame = function('src/Thread/Interaction/NiSurface/CollisionManager.cpp', 'void Manager::OnFrameUpdate(')
-        self.assertLess(frame.index('DebugNodeDrawBeginFrame()'),frame.index('IsDebugNodeDrawEnabled()'))
+        self.assertLess(frame.index('IsDebugNodeDrawEnabled()'),frame.index('DebugNodeDrawBeginFrame()'))
+        self.assertIn('else if (_drawingNodes)', frame)
         self.assertLess(frame.index('UpdateInteractions(a_delta, drawNodes'),frame.index('DebugNodeDrawPublish()'))
 
     def test_bar_layout_interval_is_valid_at_supported_scales(self):

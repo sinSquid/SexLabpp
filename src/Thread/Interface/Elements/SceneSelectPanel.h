@@ -40,6 +40,9 @@ namespace Thread::Interface
         static bool MatchesFilter(const SceneEntry& a_entry, std::string_view a_filter);
 
         std::vector<SceneEntry> _entries;
+        std::vector<const Registry::Animation::Scene*> _sourceScenes;
+        uint64_t _setupTicket{};
+        uint64_t _editRevision{};
         char _searchBuffer[128]{};
         int _hoveredIndex{ -1 };
         bool _editingAnnotation{ false };

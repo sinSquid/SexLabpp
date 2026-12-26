@@ -310,6 +310,20 @@ namespace Thread
         return a_scene && a_scene->IsCompatibleFurniture(center.offset.type) && MatchesSceneRequest(a_scene);
     }
 
+    const Registry::Animation::Scene* Instance::PickOtherScene() const
+    {
+        const auto pool = GetThreadScenes();
+        if (!activeScene || pool.size() < 2)
+            return nullptr;
+        const auto activeId = activeScene->GetId();
+        auto choices = pool | std::views::filter([&](const auto* scene) { return scene->GetId() != activeId; });
+        const auto count = std::ranges::distance(choices);
+        if (!count)
+            return nullptr;
+        const auto index = Random::draw<size_t>(0, static_cast<size_t>(count - 1));
+        return *std::ranges::next(choices.begin(), static_cast<std::ptrdiff_t>(index));
+    }
+
     bool Instance::SetActiveScene(const Registry::Animation::Scene* a_scene)
     {
         if (!CanSelectScene(a_scene))

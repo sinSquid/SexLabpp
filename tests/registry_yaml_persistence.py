@@ -73,6 +73,8 @@ namespace Util {
     std::string FormToString(const RE::Actor*) { return "live"; }
 }
 struct Scene {
+    const auto& GetId() const {return id;}
+    auto GetNumPositions() const {return positions.size();}
     std::string id;
     bool enabled{true};
     std::vector<int> positions{0, 1};
@@ -90,11 +92,14 @@ struct ActorFragment { static constexpr size_t MAX_ACTOR_COUNT = 5; };
 namespace Registry { using Scene = ::Scene; }
 struct AnimPackage {
     std::string name, hash;
+    const auto& GetScenes() const {return scenes;}
     std::vector<std::unique_ptr<Scene>> scenes;
     mutable uint64_t editGeneration{1}, savedGeneration{0};
     const auto& GetName() const { return name; }
     const auto& GetHash() const { return hash; }
 };
+namespace Animation {using Scene=::Scene; using AnimPack=::AnimPackage;}
+namespace Registry {namespace Animation=::Animation;}
 struct Voice {
     std::string id;
     bool enabled{true};
@@ -105,6 +110,7 @@ struct Voice {
 struct Library {
     static inline fs::path SCENE_USER_CONFIG, VOICE_SETTING_PATH, VOICE_SETTINGS_CACHES_PATH;
     mutable std::shared_mutex _mScenes, _mVoice;
+    uint64_t sceneEditRevision{};
     std::map<std::string, Scene*> sceneMap;
     mutable std::mutex _sceneSaveMutex;
     std::vector<std::unique_ptr<AnimPackage>> packages;
@@ -148,10 +154,10 @@ for signature in (
     code += '\n' + function(signature)
 
 library_source = (root/'src/Registry/Library.cpp').read_text(encoding='utf-8-sig')
-for signature in ('void Library::EditScene(const Registry::Scene*', 'std::optional<bool> Library::EditSceneIfChanged(',
-                  'bool Library::EditSceneIfChanged(const Registry::Scene*', 'bool Library::EditSceneIfChangedLocked(',
+for signature in ('void Library::EditScene(const Registry::Animation::Scene*', 'std::optional<bool> Library::EditSceneIfChanged(',
+                  'bool Library::EditSceneIfChanged(const Registry::Animation::Scene*', 'bool Library::EditSceneIfChangedLocked(',
                   'void Library::FilterSceneIds(',
-                  'std::vector<const Scene*> Library::ResolveSceneIds(', 'std::vector<const Scene*> Library::GetByTags('):
+                  'std::vector<const Animation::Scene*> Library::ResolveSceneIds(', 'std::vector<const Animation::Scene*> Library::GetByTags('):
     code += function(signature, library_source)
 
 code += r'''

@@ -32,10 +32,22 @@ namespace Thread::Interaction::NiSurface::Geometry
         constexpr std::string_view ANIM_OBJECT_LEFT{ "AnimObjectL"sv };
         constexpr std::string_view ANIM_OBJECT_RIGHT{ "AnimObjectR"sv };
 
-        RE::NiPointer<RE::NiAVObject> FindMouth(RE::NiAVObject* a_root)
+        bool AttachedTo(RE::NiAVObject* a_object, const RE::NiAVObject* a_root)
         {
-            auto* faceObject = a_root ? a_root->GetObjectByName(FACE_ROOT) : nullptr;
-            auto* faceNode = faceObject ? faceObject->AsNode() : nullptr;
+            for (auto* node = a_object; node; node = node->parent) {
+                if (node == a_root)
+                    return true;
+            }
+            return false;
+        }
+
+        RE::NiPointer<RE::NiAVObject> FindMouth(RE::NiAVObject* a_root, RE::NiPointer<RE::NiNode>& a_face)
+        {
+            if (!AttachedTo(a_face.get(), a_root)) {
+                auto* face = a_root ? a_root->GetObjectByName(FACE_ROOT) : nullptr;
+                a_face.reset(face ? face->AsNode() : nullptr);
+            }
+            auto* faceNode = a_face.get();
             if (!faceNode) {
                 return {};
             }
@@ -135,7 +147,7 @@ namespace Thread::Interaction::NiSurface::Geometry
         getNode(ANIM_OBJECT_RIGHT, animObjectRight, false);
 
         // FaceGen mouth meshes are denture-like; retain the named child and read its updated world bound each frame.
-        mouth = FindMouth(obj);
+        mouth = FindMouth(obj, faceRoot);
 
         std::optional<std::uint64_t> equipmentSignature;
         for (const auto& base : SHAFT_BASES) {
@@ -272,16 +284,8 @@ namespace Thread::Interaction::NiSurface::Geometry
     std::optional<OpeningShape> ActorGeometry::GetMouthOpening()
     {
         auto* root = ownerActor ? ownerActor->Get3D() : nullptr;
-        const bool attachedToCurrent3D = [&]() {
-            for (auto* object = mouth.get(); object; object = object->parent) {
-                if (object == root) {
-                    return true;
-                }
-            }
-            return false;
-        }();
-        if (!attachedToCurrent3D) {
-            auto replacement = FindMouth(root);
+        if (!AttachedTo(mouth.get(), root)) {
+            auto replacement = FindMouth(root, faceRoot);
             if (replacement.get() != mouth.get()) {
                 logger::info("NiSurface Interaction: Actor {:X} mouth surface {}", ownerActor ? ownerActor->GetFormID() : 0, replacement ? "reacquired" : "lost");
             }

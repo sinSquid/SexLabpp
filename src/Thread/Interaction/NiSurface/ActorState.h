@@ -85,6 +85,8 @@ namespace Thread::Interaction::NiSurface
 
             ActorState& state;
             ObjectBound headBounds;
+            mutable std::optional<RE::NiPoint3> throatPoint;
+            mutable std::optional<RE::NiPoint3> fallbackMouth;
             std::optional<OpeningShape> mouthOpening;
             std::optional<OpeningShape> vaginalOpening;
             std::optional<OpeningShape> analOpening;

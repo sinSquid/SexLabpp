@@ -1,4 +1,5 @@
 #pragma once
+#include "SKSEMenuFramework.h"
 namespace Thread::Interface
 {
     class SceneHUD;
@@ -13,6 +14,11 @@ namespace Thread::Interface
       private:
         static void OnSpeedChange(RE::TESQuest* a_quest, float a_delta);
 
+        char _speedText[16]{};
+        ImGuiMCP::ImVec2 _speedSize{};
+        const ImGuiMCP::ImFont* _speedFont{};
+        float _speedFontSize{};
+        float _displayedSpeed{};
         float _stageDuration{ 0.0f };
         float _stageTimer{ 0.0f };
     };

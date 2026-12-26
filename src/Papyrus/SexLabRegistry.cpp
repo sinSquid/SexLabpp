@@ -561,20 +561,16 @@ namespace Papyrus::SexLabRegistry
         const auto lib = Registry::Library::GetSingleton();
         bool first = true;
         Registry::TagData ret{};
-        for (auto&& sceneid : a_ids) {
-            const bool found = lib->ReadScene(sceneid, [&](const auto* scene) {
-                if (first) {
-                    first = false;
-                    ret.AddTag(scene->GetTags());
-                } else {
-                    ret.IntersectTags(scene->GetTags());
-                }
-            });
-            if (!found) {
-                a_vm->TraceStack("Invalid scene id", a_stackID);
-                break;
+        const bool found = lib->ReadSceneIds(a_ids, [&](const auto* scene) {
+            if (first) {
+                first = false;
+                ret.AddTag(scene->GetTags());
+            } else if (!ret.IsEmpty()) {
+                ret.IntersectTags(scene->GetTags());
             }
-        }
+        });
+        if (!found)
+            a_vm->TraceStack("Invalid scene id", a_stackID);
         return ret.AsVector();
     }
 

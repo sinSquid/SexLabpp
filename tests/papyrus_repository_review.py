@@ -75,6 +75,12 @@ class StageTimer(unittest.TestCase):
             call("sslThreadModel", "StartStage", env)
             self.assertEqual(env["_StageHistory"], ["replacement"])
 
+    def test_similar_scene_returns_native_pair_or_empty_pair(self):
+        for pair in (["new", "match"], ["", ""]):
+            env = dict(UseNativeSceneSearch=lambda: True, FindSimilarSceneStageImpl=lambda: Array(pair))
+            result, _ = call("sslThreadModel", "FindSimilarSceneStage", env)
+            self.assertEqual(result, pair)
+
     def test_search_starts_at_third_stage_and_compares_tag_values(self):
         read = []
 
@@ -82,7 +88,7 @@ class StageTimer(unittest.TestCase):
             read.append((scene, stage))
             return Array([stage in ("active", "match")])
 
-        env = dict(GetActiveScene=lambda: "old", GetActiveStage=lambda: "active",
+        env = dict(UseNativeSceneSearch=lambda: False, GetActiveScene=lambda: "old", GetActiveStage=lambda: "active",
                    CheckSpecificStageTags=tags, GetPlayingScenes=lambda: Array(["old", "new"]),
                    SexLabRegistry=NS(GetAllStages=lambda _: Array(["s1", "s2", "match"])),
                    Utility=NS(CreateStringArray=lambda n, v: Array([v] * n)))
@@ -183,12 +189,23 @@ class LegacyQueries(unittest.TestCase):
     def test_random_scene_excludes_all_current_duplicates(self):
         for ids in (["old", "old"], ["old", "old", "new"]):
             effects = []
-            env = dict(asNewScene="", GetPlayingScenes=lambda: Array(ids), GetActiveScene=lambda: "old",
+            env = dict(asNewScene="", UseNativeSceneSearch=lambda: False,
+                       PickOtherScene=lambda: self.fail("custom pool bypassed"),
+                       GetPlayingScenes=lambda: Array(ids), GetActiveScene=lambda: "old",
                        PapyrusUtil=NS(RemoveString=lambda a, value: Array(i for i in a if i != value)),
                        Utility=NS(RandomInt=lambda lo, hi: lo), SendThreadEvent=effects.append,
                        ResetScene=effects.append)
             call("sslThreadController", "PickRandomScene", env)
             self.assertEqual(effects, ["AnimationChange", "new"] if "new" in ids else [])
+
+    def test_native_random_does_not_export_the_pool(self):
+        for selected in ("", "new"):
+            effects = []
+            env = dict(asNewScene="", UseNativeSceneSearch=lambda: True, PickOtherScene=lambda: selected,
+                       GetPlayingScenes=lambda: self.fail("unexpected pool copy"), GetActiveScene=lambda: "old",
+                       SendThreadEvent=effects.append, ResetScene=effects.append)
+            call("sslThreadController", "PickRandomScene", env)
+            self.assertEqual(effects, ["AnimationChange", "new"] if selected else [])
 
     def test_unavailable_actor_thread_ids(self):
         for idx in (-1, 0, 1):

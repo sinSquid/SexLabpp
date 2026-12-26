@@ -340,6 +340,23 @@ namespace Util::World
         }
 
         hasNavmesh = !reached.empty();
+        if (reached.size() > TRIANGLES_PER_BLOCK) {
+            reachedBounds.reserve((reached.size() + TRIANGLES_PER_BLOCK - 1) / TRIANGLES_PER_BLOCK);
+            for (size_t i = 0; i < reached.size(); ++i) {
+                const auto& tri = reached[i];
+                if (i % TRIANGLES_PER_BLOCK == 0) {
+                    reachedBounds.push_back({ tri.min, tri.max });
+                    continue;
+                }
+                auto& bounds = reachedBounds.back();
+                bounds.min.x = std::min(bounds.min.x, tri.min.x);
+                bounds.min.y = std::min(bounds.min.y, tri.min.y);
+                bounds.min.z = std::min(bounds.min.z, tri.min.z);
+                bounds.max.x = std::max(bounds.max.x, tri.max.x);
+                bounds.max.y = std::max(bounds.max.y, tri.max.y);
+                bounds.max.z = std::max(bounds.max.z, tri.max.z);
+            }
+        }
     }
 
     std::optional<float> NavmeshReachability::GetWalkDistance(const RE::NiPoint3& a_targetPos, const RE::TESObjectREFR* a_furnitureRef, float a_snapRadius) const
@@ -358,12 +375,19 @@ namespace Util::World
         constexpr float MAX_TARGET_ABOVE_FLOOR = 96.0f;
         std::vector<Candidate> candidates;
 
-        for (const auto& tri : reached) {
-            if (a_targetPos.x < tri.min.x - a_snapRadius || a_targetPos.x > tri.max.x + a_snapRadius ||
-                a_targetPos.y < tri.min.y - a_snapRadius || a_targetPos.y > tri.max.y + a_snapRadius ||
-                a_targetPos.z < tri.min.z - MAX_TARGET_BELOW_FLOOR || a_targetPos.z > tri.max.z + MAX_TARGET_ABOVE_FLOOR) {
+        const auto outside = [&](const auto& tri) {
+            return a_targetPos.x < tri.min.x - a_snapRadius || a_targetPos.x > tri.max.x + a_snapRadius ||
+                   a_targetPos.y < tri.min.y - a_snapRadius || a_targetPos.y > tri.max.y + a_snapRadius ||
+                   a_targetPos.z < tri.min.z - MAX_TARGET_BELOW_FLOOR || a_targetPos.z > tri.max.z + MAX_TARGET_ABOVE_FLOOR;
+        };
+        for (size_t i = 0; i < reached.size();) {
+            if (!reachedBounds.empty() && i % TRIANGLES_PER_BLOCK == 0 && outside(reachedBounds[i / TRIANGLES_PER_BLOCK])) {
+                i += TRIANGLES_PER_BLOCK;
                 continue;
             }
+            const auto& tri = reached[i++];
+            if (outside(tri))
+                continue;
             const auto closest = ClosestPointOnTriangle(a_targetPos, tri.v0, tri.v1, tri.v2);
             const float horiz = std::hypot(closest.x - a_targetPos.x, closest.y - a_targetPos.y);
             const float dz = a_targetPos.z - closest.z;
@@ -385,13 +409,13 @@ namespace Util::World
 
         constexpr std::size_t MAX_ACCESS_CHECKS = 24;
         constexpr float FAILED_CLUSTER_RADIUS_SQ = 20.0f * 20.0f;
-        std::vector<RE::NiPoint3> failedPoints;
+        std::array<RE::NiPoint3, MAX_ACCESS_CHECKS> failedPoints;
         std::size_t checks = 0;
         for (const auto& cand : candidates) {
             if (checks >= MAX_ACCESS_CHECKS) {
                 break;
             }
-            const bool nearFailed = std::ranges::any_of(failedPoints, [&](const RE::NiPoint3& a_prev) {
+            const bool nearFailed = std::ranges::any_of(std::span{ failedPoints }.first(checks), [&](const RE::NiPoint3& a_prev) {
                 return cand.floorPoint.GetSquaredDistance(a_prev) <= FAILED_CLUSTER_RADIUS_SQ;
             });
             if (nearFailed) {
@@ -401,7 +425,7 @@ namespace Util::World
             if (HasUnobstructedAccess(cand.floorPoint, a_targetPos, refFilter)) {
                 return cand.totalDist;
             }
-            failedPoints.push_back(cand.floorPoint);
+            failedPoints[checks - 1] = cand.floorPoint;
         }
         return std::nullopt;
     }

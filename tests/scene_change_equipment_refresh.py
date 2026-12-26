@@ -199,6 +199,30 @@ class SceneChangeRefresh(unittest.TestCase):
             self.assertEqual(run_body(THREAD, "ResetSceneAtStage", env), accepted)
             self.assertEqual(calls, expected)
 
+    def test_setup_only_skips_refresh_for_empty_equipment_and_unchanged_prop(self):
+        for equipment, prop, worn, wanted, expected in (
+            ([None, None, None], None, False, False, []),
+            ([None, None, None], "prop", True, True, []),
+            ([None, None, None], "prop", False, True, ["equip", "refresh"]),
+            ([None, None, None], "prop", True, False, ["unequip", "refresh"]),
+            ([None, "right", None], None, False, False, ["refresh"]),
+            ([None, None, "left"], None, False, False, ["refresh"]),
+            ([None, None, None, "armor"], "prop", False, True, ["equip", "refresh"]),
+        ):
+            actions = []
+            actor = NS(IsEquipped=lambda _: worn, EquipItem=lambda *args: actions.append("equip"),
+                       UnequipItem=lambda *args: actions.append("unequip"),
+                       QueueNiNodeUpdate=lambda: actions.append("refresh"))
+            env = dict(_sex=1, _ActorRef=actor, _Strapon=prop, _stripCstm=[],
+                       aiStripData=128, aiPositionGenders=0 if wanted else 2,
+                       Math=NS(LogicalAnd=lambda a,b: a & b), StripForSetup=lambda *args: equipment,
+                       GetStripSettings=list, Debug=NS(SendAnimationEvent=lambda *args: None),
+                       _Thread=NS(tid="0"), RegisterForModEvent=lambda *args: None)
+            env["ApplyStraponEquipState"] = lambda: run_body(ALIAS,"ApplyStraponEquipState",env.copy())
+            run_body(ALIAS, "ReadyActor", env)
+            self.assertEqual(actions, expected)
+            self.assertIs(env["_equipment"], equipment)
+
     def test_native_authorizes_by_event_source_and_current_playback(self):
         event = NATIVE.split("class SceneEquipmentEvents", 1)[1].split("void RegisterSceneEquipmentEvents()", 1)[0]
         for fragment in ("a_event->actor->As<RE::Actor>()", "it->second.actor != actor->GetHandle()",
@@ -211,14 +235,15 @@ class SceneChangeRefresh(unittest.TestCase):
         apply = NATIVE.split(" ApplyStripPolicy(", 1)[1].split(" StripByDataEx(ALIASARGS", 1)[0]
         self.assertLess(apply.index("actor != a_expectedActor"), apply.index("manager->UnequipObject("))
         self.assertLess(apply.index("TrackSceneEquipment("), apply.index("manager->UnequipObject("))
-        self.assertRegex(apply, r"if \(!a_sceneRevision\)\s*\{\s*actor->Update3DModel\(\);")
+        self.assertIn("if (!a_sceneRevision && (!a_initialStrip ||", apply)
+        self.assertIn("actor->Update3DModel();", apply)
         consume = NATIVE.split("bool ConsumeSceneEquipmentRefresh(", 1)[1].split("void DiscardSceneEquipmentRefreshes(", 1)[0]
         for fragment in ("IsEquipmentPlayback(a_quest, a_revision)", "refresh.callbackTicket != a_ticket",
                          "refresh.playbackRevision != a_revision", "refresh.setupTicket != instance->GetSetupTicket()",
                          "refresh.actor != a_actor->GetHandle()", "refresh.alias->GetActorReference() != a_actor"):
             self.assertIn(fragment, consume)
         self.assertIn("refresh.callbackTicket = 0;", consume)
-        self.assertIn("a_entry.second.playbackRevision == a_revision", NATIVE)
+        self.assertIn("a_entry.second.playbackRevision != a_revision", NATIVE)
         self.assertIn("ClearAllSceneEquipmentRefreshes();", (ROOT / "src/Serialization.h").read_text(encoding="utf-8"))
         self.assertIn('REGISTERFUNC(CompleteSceneEquipmentRefresh, "sslThreadModel", false);', HEADER)
 

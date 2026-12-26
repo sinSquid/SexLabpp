@@ -52,7 +52,7 @@ struct Actor {};
 struct TESQuest { FormID GetFormID() const {return 42;} };
 struct BSTimer { float realTimeDelta = .5f; static BSTimer* GetSingleton(){static BSTimer t;return &t;} };
 }
-namespace Registry {struct Scene {bool fail=false;};}
+namespace Registry {struct Scene {bool fail=false;}; namespace Animation {using Scene = ::Registry::Scene;} }
 namespace logger {void info(auto&&...){} void error(auto&&...){}}
 namespace SKSE::stl {template<class F>struct scope_exit {F f;~scope_exit(){f();}};}
 namespace Util {
@@ -87,7 +87,8 @@ namespace Interface { struct SceneHUD {
     RE::TESQuest quest;
     int clears=0,published=0;
     RE::TESQuest* GetLinkedThread(){return &quest;}
-    bool IsDebugNodeDrawEnabled(){return true;}
+    bool draw=true;
+    bool IsDebugNodeDrawEnabled(){return draw;}
     void DebugNodeDrawBeginFrame(){}
     void DebugNodeDrawClear(){++clears;}
     void DebugNodeDrawPublish(){++published;}
@@ -100,6 +101,7 @@ struct Scene {
 };
 struct Manager {
     static inline std::atomic_bool _hasScenes{false};
+    static inline bool _drawingNodes=false;
     static inline std::mutex _mutex;
     static inline std::vector<std::pair<RE::FormID,std::shared_ptr<Scene>>> scenes;
     static std::shared_ptr<Scene> Register(RE::FormID,std::vector<RE::Actor*>,const Registry::Scene*) noexcept;
@@ -136,6 +138,16 @@ int main(){
     Hook::Thunk();
     assert(inst.timer==.25f && s->frames==1); // Unpaused inside original.
 
+    auto& hud=Interface::SceneHUD::GetSingleton();
+    const auto published=hud.published;
+    hud.draw=false;
+    M::OnFrameUpdate(.2f);
+    M::OnFrameUpdate(.2f);
+    assert(hud.clears==1 && hud.published==published && s->frames==3);
+    hud.draw=true;
+    M::OnFrameUpdate(.2f);
+    assert(hud.published==published+1 && s->frames==4);
+    hud.clears=0;
     assert(!M::Register(42,{},&bad));
     assert(!M::_hasScenes.load() && Interface::SceneHUD::GetSingleton().clears==1);
     auto first=M::Register(42,{},&good);

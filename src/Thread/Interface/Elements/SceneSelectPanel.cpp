@@ -1,4 +1,5 @@
 #include "SceneSelectPanel.h"
+#include <numeric>
 #include "Registry/Library.h"
 #include "Thread/Interface/SceneHUD.h"
 
@@ -18,7 +19,6 @@ namespace Thread::Interface
     void SceneSelectPanel::Close()
     {
         FinishAnnotationEdit();
-        _entries.clear();
         _filteredIndices.clear();
         _hoveredIndex = -1;
     }
@@ -78,8 +78,10 @@ namespace Thread::Interface
                 return std::string{};
             return s.substr(lo, s.find_last_not_of(" \t\r\n") - lo + 1);
         }();
-        if (trimmed == e.annotations)
+        if (trimmed == e.annotations) {
+            e.annotBuf.clear();
             return;
+        }
         std::vector<RE::BSFixedString> annotations;
         std::istringstream ss(trimmed);
         std::string token;
@@ -107,15 +109,35 @@ namespace Thread::Interface
     void SceneSelectPanel::RebuildEntries(SceneHUD& a_hud)
     {
         FinishAnnotationEdit();
-        _entries.clear();
         _hoveredIndex = -1;
         auto inst = a_hud.GetThreadInstance();
-        if (!inst)
+        if (!inst) {
+            _sourceScenes.clear();
+            _entries.clear();
             return;
+        }
         const auto* active = inst->GetActiveScene();
         auto* lib = Registry::Library::GetSingleton();
 
         const auto scenes = inst->GetThreadScenes();
+        const auto revision = lib->GetSceneEditRevision();
+        if (_setupTicket == inst->GetSetupTicket() && _editRevision == revision &&
+            std::ranges::equal(scenes, _sourceScenes)) {
+            // The list is name-sorted except for the active entries at its front.
+            const auto split = std::ranges::find(_entries, false, &SceneEntry::isActive);
+            if (split != _entries.begin() && _entries.front().scene == active)
+                return;
+            std::inplace_merge(_entries.begin(), split, _entries.end(), [](const auto& left, const auto& right) {
+                return left.name < right.name;
+            });
+            for (auto& entry : _entries)
+                entry.isActive = entry.scene == active;
+            std::stable_partition(_entries.begin(), _entries.end(), [](const auto& entry) { return entry.isActive; });
+            return;
+        }
+
+        _sourceScenes.clear();
+        _entries.clear();
         _entries.reserve(scenes.size());
         lib->ReadSceneBatch(scenes, [&](const auto* sc, const auto* pkg) {
             auto& e = _entries.emplace_back();
@@ -135,6 +157,9 @@ namespace Thread::Interface
                 return a.isActive;
             return a.name < b.name;
         });
+        _sourceScenes.assign(scenes.begin(), scenes.end());
+        _setupTicket = inst->GetSetupTicket();
+        _editRevision = revision;
     }
 
     bool SceneSelectPanel::MatchesFilter(const SceneEntry& a_entry, std::string_view a_filter)
@@ -151,7 +176,10 @@ namespace Thread::Interface
     {
         std::string filter{ _searchBuffer };
         std::ranges::transform(filter, filter.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if (!a_entriesChanged && filter.starts_with(_lastFilter)) {
+        if (filter.empty()) {
+            _filteredIndices.resize(_entries.size());
+            std::iota(_filteredIndices.begin(), _filteredIndices.end(), 0);
+        } else if (!a_entriesChanged && filter.starts_with(_lastFilter)) {
             if (filter != _lastFilter)
                 std::erase_if(_filteredIndices, [&](int i) { return !MatchesFilter(_entries[i], filter); });
         } else {

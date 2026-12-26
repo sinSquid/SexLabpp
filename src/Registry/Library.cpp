@@ -218,6 +218,7 @@ namespace Registry
         const auto owner = scenePackages.find(a_scene);
         const auto package = owner == scenePackages.end() ? nullptr : owner->second;
         // A throwing callback might have modified the scene before it failed.
+        ++sceneEditRevision;
         if (package)
             ++package->editGeneration;
         const bool changed = a_func(const_cast<Animation::Scene*>(a_scene));
@@ -229,6 +230,7 @@ namespace Registry
     void Library::EditScene(const Registry::Animation::Scene* a_scene, const std::function<void(Animation::Scene*)>& a_func)
     {
         std::unique_lock lock{ _mScenes };
+        ++sceneEditRevision;
         if (const auto owner = scenePackages.find(a_scene); owner != scenePackages.end())
             ++owner->second->editGeneration;
         const auto scene = const_cast<Animation::Scene*>(a_scene);
@@ -278,6 +280,11 @@ namespace Registry
 
     const Voice* Library::GetVoice(RE::Actor* a_actor, const TagDetails& a_tags)
     {
+        {
+            const std::shared_lock readLock{ _mVoice };
+            if (const auto saved = savedVoices.find(a_actor->GetFormID()); saved != savedVoices.end())
+                return saved->second;
+        }
         std::unique_lock lock{ _mVoice };
         if (const auto saved = savedVoices.find(a_actor->GetFormID()); saved != savedVoices.end()) {
             return saved->second;

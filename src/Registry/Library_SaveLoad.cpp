@@ -243,6 +243,7 @@ namespace Registry
         if (!fs::exists(directory))
             return;
         std::unique_lock lock{ _mScenes };
+        ++sceneEditRevision;
         std::map<fs::path, std::vector<const Animation::AnimPack*>, SceneSettingsPathLess> filePackages;
         for (const auto& package : packages) {
             RunRegistryJob("Failed to identify animation package settings", [&] {

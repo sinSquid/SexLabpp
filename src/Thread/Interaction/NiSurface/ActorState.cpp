@@ -170,8 +170,8 @@ namespace Thread::Interaction::NiSurface
     {
         if (!headBounds.IsValid())
             return false;
-        const auto footL = a_partner.state.geometry.leftToe;
-        const auto footR = a_partner.state.geometry.rightToe;
+        const auto& footL = a_partner.state.geometry.leftToe;
+        const auto& footR = a_partner.state.geometry.rightToe;
         if (!footL || !footR)
             return false;
         const auto mouth = GetMouthCenter();
@@ -202,7 +202,6 @@ namespace Thread::Interaction::NiSurface
             const auto closest = GeometryMath::ClosestSegmentBetweenSegments(GeometryMath::Segment{ headWorld.translate }, shaftSegment);
             return closest.Length();
         }();
-        const auto mouthDistance = mouthOpening ? (shaftShape ? DistanceToOpening(*shaftShape, *mouthOpening) : DistanceToOpening(shaftSegment, *mouthOpening)) : headDistance;
         if (headDistance > headBounds.boundMax.y * Settings::fCloseToHeadRatio) {
             return false;
         }
@@ -226,6 +225,7 @@ namespace Thread::Interaction::NiSurface
         const auto atSideOfHead = std::abs(angleToBase - 90) < Settings::fAngleToHeadSidewaysTolerance;
         const auto inFrontOfHead = std::abs(angleToBase - 180) < Settings::fAngleToHeadFrontalTolerance;
         const auto penetratingSkull = headDistance < (atSideOfHead ? headBounds.boundMax.x : headBounds.boundMax.y);
+        const auto mouthDistance = mouthOpening ? (shaftShape ? DistanceToOpening(*shaftShape, *mouthOpening) : DistanceToOpening(shaftSegment, *mouthOpening)) : headDistance;
         const auto contactingMouth = mouthOpening ? mouthDistance <= Settings::fDistanceMouth : penetratingSkull;
         const auto verticalToShaft = [&]() {
             const auto shaftVector = shaftSegment.Vector();
@@ -246,7 +246,11 @@ namespace Thread::Interaction::NiSurface
             const auto throat = GetThroatPoint(), mouth = GetMouthCenter();
             assert(throat && mouth);
             if (!baseNode || RotateNode(baseNode, shaftSegment, *throat, Settings::fAdjustSchlongLimit)) {
-                RotateNode(state.geometry.head, { *mouth, *throat }, shaftSegment.start, Settings::fAdjustHeadLimit);
+                if (RotateNode(state.geometry.head, { *mouth, *throat }, shaftSegment.start, Settings::fAdjustHeadLimit)) {
+                    // Later pairs in this frame must see the adjusted head transform.
+                    throatPoint.reset();
+                    fallbackMouth.reset();
+                }
                 RecordInteraction({ a_partner.state.actor, Interaction::Action::Oral, mouthDistance, shaftTip - *mouth });
                 const auto throatDistance = shaftShape ? shaftShape->tip.GetDistance(*throat) : GeometryMath::ClosestSegmentBetweenSegments(GeometryMath::Segment{ *throat }, shaftSegment).Length();
                 const auto tipAtThroat = throatDistance < headBounds.boundMax.y * Settings::fThroatToleranceRadius;
@@ -413,10 +417,10 @@ namespace Thread::Interaction::NiSurface
 
     bool ActorState::Frame::DetectVaginalOral(const Frame& a_partner)
     {
+        if (!a_partner.vaginalOpening)
+            return false;
         const auto mouthCenter = GetMouthCenter();
         if (!mouthCenter)
-            return false;
-        if (!a_partner.vaginalOpening)
             return false;
         const float distance = a_partner.vaginalOpening->center.GetDistance(*mouthCenter);
         if (distance > Settings::fDistanceMouth)
@@ -459,10 +463,10 @@ namespace Thread::Interaction::NiSurface
             RecordInteraction({ a_partner.state.actor, type, distance, limbPosition - a_partner.vaginalOpening->center, 1.0f, source });
             return true;
         };
-        const auto lHand = state.geometry.leftHand;
-        const auto rHand = state.geometry.rightHand;
-        const auto lFoot = state.geometry.leftFoot;
-        const auto rFoot = state.geometry.rightFoot;
+        const auto& lHand = state.geometry.leftHand;
+        const auto& rHand = state.geometry.rightHand;
+        const auto& lFoot = state.geometry.leftFoot;
+        const auto& rFoot = state.geometry.rightFoot;
         return get(lHand, Interaction::Action::HandJob, Settings::fDistanceHand, 1) ||
                get(rHand, Interaction::Action::HandJob, Settings::fDistanceHand, 2) ||
                get(lFoot, Interaction::Action::FootJob, Settings::fDistanceFoot, 1) ||
@@ -498,6 +502,8 @@ namespace Thread::Interaction::NiSurface
         if (mouthOpening) {
             return mouthOpening->center;
         }
+        if (fallbackMouth)
+            return fallbackMouth;
         const auto throat = GetThroatPoint();
         if (!throat) {
             return std::nullopt;
@@ -505,7 +511,8 @@ namespace Thread::Interaction::NiSurface
         const auto& head = state.geometry.head;
         assert(head);
         const auto forwardDistance = headBounds.boundMax.y * 0.88f;
-        return head->world.rotate.GetVectorY() * forwardDistance + *throat;
+        fallbackMouth = head->world.rotate.GetVectorY() * forwardDistance + *throat;
+        return fallbackMouth;
     }
 
     std::optional<RE::NiPoint3> ActorState::Frame::GetThroatPoint() const
@@ -515,8 +522,11 @@ namespace Thread::Interaction::NiSurface
         }
         const auto& head = state.geometry.head;
         assert(head);
-        const auto downwardDistance = headBounds.boundMin.z * 0.17f;
-        return head->world.rotate.GetVectorZ() * downwardDistance + head->world.translate;
+        if (!throatPoint) {
+            const auto downwardDistance = headBounds.boundMin.z * 0.17f;
+            throatPoint = head->world.rotate.GetVectorZ() * downwardDistance + head->world.translate;
+        }
+        return throatPoint;
     }
 
 }  // namespace Thread::Interaction::NiSurface

@@ -64,6 +64,14 @@ namespace Util::World
         std::vector<const RE::TESObjectREFR*> blockedDoors;
         std::vector<const RE::TESObjectREFR*> ignoredRefs;
         std::vector<ReachedTriangle> reached;
+        // Group consecutive triangles so pruning preserves visit order, including ties.
+        struct BlockBounds
+        {
+            RE::NiPoint3 min;
+            RE::NiPoint3 max;
+        };
+        static constexpr size_t TRIANGLES_PER_BLOCK = 16;
+        std::vector<BlockBounds> reachedBounds;
         std::vector<BoundaryEdge> boundaryEdges;
         bool hasNavmesh{ false };
     };

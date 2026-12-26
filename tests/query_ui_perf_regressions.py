@@ -36,6 +36,7 @@ code = r'''
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <numeric>
 #include <shared_mutex>
 #include <span>
 #include <string>
@@ -58,10 +59,10 @@ void check_filter(){
         panel.checks=0;panel._searchBuffer=query;panel.RebuildFilter(reset);
         assert(panel._filteredIndices==expected && panel.checks==checks);
     };
-    check("",{0,1,2,3},4,true);check("A",{0,1,2,3},4);
+    check("",{0,1,2,3},0,true);check("A",{0,1,2,3},4);
     check("ap",{0,1,2},4);check("apP",{0},3);check("APP",{0},0);
     check("A",{0,1,2,3},4);check("AU",{3},4);check("x",{},4);check("xy",{},0);
-    panel._entries={{"xy","",""}};check("xy",{0},1,true);check("",{0},1);
+    panel._entries={{"xy","",""}};check("xy",{0},1,true);check("",{0},0);
 }
 namespace snapshot_test {
 struct Pending {int actor;bool transitionAcknowledged;float retryDelay;vector<int> previousClips;};
@@ -81,15 +82,15 @@ void check(){
     assert(p[0].previousClips.data()==memory && p[0].previousClips==vector<int>{11});
     assert(p[1].previousClips==vector<int>{11} && p[2].previousClips==vector<int>{7} && p[3].previousClips==vector<int>{8});
 }}
-namespace Registry {
+namespace Registry::Animation {
 struct Scene {string id; bool enabled,hidden,matches; bool IsEnabled()const{return enabled;}
     bool IsPrivate()const{return hidden;}bool IsCompatibleTags(const struct TagDetails&)const{return matches;}};
 }
 struct Instance{
-    vector<vector<const Registry::Scene*>> scenes;const Registry::Scene* activeScene;
-    span<const Registry::Scene* const> GetThreadScenes()const;
+    vector<vector<const Registry::Animation::Scene*>> scenes;const Registry::Animation::Scene* activeScene;
+    span<const Registry::Animation::Scene* const> GetThreadScenes()const;
 };
-''' + function(source('src/Thread/Thread.cpp'),'std::span<const Registry::Scene* const> Instance::GetThreadScenes()') + r'''
+''' + function(source('src/Thread/Thread.cpp'),'std::span<const Registry::Animation::Scene* const> Instance::GetThreadScenes()') + r'''
 namespace query {
 namespace RE{struct Actor{};}
 struct Settings{static inline atomic<bool> bDebugMode{false};};
@@ -101,9 +102,11 @@ struct ActorFragment{static constexpr size_t MAX_ACTOR_COUNT=5;ActorFragment(RE:
 struct TagDetails{TagDetails(const vector<string_view>&){}};
 struct Scene{bool enabled,hidden,matches;bool IsEnabled()const{return enabled;}bool IsPrivate()const{return hidden;}
     bool IsCompatibleTags(const TagDetails&)const{assert(enabled&&!hidden);return matches;}};
+namespace Animation {using Scene = ::query::Scene;}
 struct Library{mutable shared_mutex _mScenes;map<Key,vector<Scene*>> scenes;
+    vector<const Scene*> LookupScenesMatching(const vector<RE::Actor*>&,const TagDetails&,const vector<RE::Actor*>&,const vector<string_view>&)const;
     vector<const Scene*> LookupScenes(const vector<RE::Actor*>&,const vector<string_view>&,const vector<RE::Actor*>&)const;};
-''' + function(source('src/Registry/Library.cpp'),'std::vector<const Scene*> Library::LookupScenes(') + r'''
+''' + function(source('src/Registry/Library.cpp'),'std::vector<const Animation::Scene*> Library::LookupScenes(') + function(source('src/Registry/Library.cpp'),'std::vector<const Animation::Scene*> Library::LookupScenesMatching(') + r'''
 void check(){
     RE::Actor actor;Library lib;Scene a{true,false,true},b{false,false,true},c{true,true,true},d{true,false,false};
     auto search=[&](){return lib.LookupScenes({&actor},{"tag"},{});};
@@ -116,7 +119,7 @@ void check(){
 }}
 int main(){
     check_filter(); snapshot_test::check(); query::check();
-    Registry::Scene a,b;Instance i{{{&a,&b,&a},{&b}},&a};
+    Registry::Animation::Scene a,b;Instance i{{{&a,&b,&a},{&b}},&a};
     auto list=i.GetThreadScenes();assert(list.size()==3&&list.data()==i.scenes[0].data());
     i.activeScene=nullptr;assert(i.GetThreadScenes().empty());
 }

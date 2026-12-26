@@ -141,6 +141,7 @@ namespace Thread
         bool BeginPlayerSheatheWait();
         void RealignActors();
         bool CanSelectScene(const Registry::Animation::Scene* a_scene) const;
+        const Registry::Animation::Scene* PickOtherScene() const;
         bool SetActiveScene(const Registry::Animation::Scene* a_scene);
         const Registry::Animation::Scene* GetActiveScene() { return activeScene; }
         const Registry::Animation::Stage* GetActiveStage() { return activeStage; }

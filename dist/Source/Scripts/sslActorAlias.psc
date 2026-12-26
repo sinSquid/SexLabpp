@@ -647,9 +647,13 @@ State Paused
 		_stripData = aiStripData
 		_useStrapon = _sex == 1 && Math.LogicalAnd(aiPositionGenders, 0x2) == 0
 		If (_sex <= 2)
-			_equipment = StripByData(_stripData, GetStripSettings(), _stripCstm)
-			ResolveStrapon()
-			_ActorRef.QueueNiNodeUpdate()
+			_equipment = StripForSetup(_stripData, GetStripSettings(), _stripCstm)
+			; Keep the refresh for queued equipment changes and incomplete snapshots.
+			bool refresh = _equipment.Length != 3 || _equipment[1] || _equipment[2]
+			bool accessoryChanged = ApplyStraponEquipState()
+			If (refresh || accessoryChanged)
+				_ActorRef.QueueNiNodeUpdate()
+			EndIf
 		EndIf
 		Debug.SendAnimationEvent(_ActorRef, "SOSBend0")
 		RegisterForModEvent("SSL_READY_Thread" + _Thread.tid, "OnStartPlaying")
@@ -759,6 +763,7 @@ EndFunction
 
 Function SetActorCollisions(bool abEnable) native
 
+Form[] Function StripForSetup(int aiStripData, int[] aiDefaults, int[] aiOverwrites) native
 Form[] Function StripByData(int aiStripData, int[] aiDefaults, int[] aiOverwrites) native
 
 ; ------------------------------------------------------- ;
@@ -1161,15 +1166,23 @@ Function SetStraponAnimationImpl(Form akNewStrapon)
 	ResolveStrapon()
 EndFunction
 Function ResolveStraponImpl()
-	If (!_Strapon)
-		return
+	ApplyStraponEquipState()
+EndFunction
+
+bool Function ApplyStraponEquipState()
+	Form accessory = _Strapon
+	If (!accessory)
+		return false
 	EndIf
-	bool equipped = _ActorRef.IsEquipped(_Strapon)
-	If(!equipped && _useStrapon)
-		_ActorRef.EquipItem(_Strapon, true, true)
-	ElseIf(equipped && !_useStrapon)
-		_ActorRef.UnequipItem(_Strapon, true, true)
+	bool equipped = _ActorRef.IsEquipped(accessory)
+	If (!equipped && _useStrapon)
+		_ActorRef.EquipItem(accessory, true, true)
+		return true
+	ElseIf (equipped && !_useStrapon)
+		_ActorRef.UnequipItem(accessory, true, true)
+		return true
 	EndIf
+	return false
 EndFunction
 
 int[] Function GetStripSettings()

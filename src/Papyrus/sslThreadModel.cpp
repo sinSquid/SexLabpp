@@ -119,6 +119,9 @@ namespace Papyrus::ThreadModel
             std::mutex sceneEquipmentMutex;
             std::unordered_map<RE::FormID, SceneEquipmentRefresh> sceneEquipmentRefreshes;
             int nextEquipmentCallback = 0;
+            // Mutations are serialized by sceneEquipmentMutex. Most equipment events
+            // occur outside scenes and need neither the actor lookup nor the lock.
+            std::atomic_size_t pendingEquipmentItems{ 0 };
 
             bool IsEquipmentPlayback(RE::TESQuest* a_quest, int a_revision)
             {
@@ -136,7 +139,10 @@ namespace Papyrus::ThreadModel
                     it->second.playbackRevision != a_revision) {
                     return false;
                 }
-                it->second.pending[a_item] |= a_change;
+                const auto [item, inserted] = it->second.pending.try_emplace(a_item, uint8_t{ 0 });
+                item->second |= a_change;
+                if (inserted)
+                    pendingEquipmentItems.fetch_add(1, std::memory_order_release);
                 return true;
             }
 
@@ -146,6 +152,8 @@ namespace Papyrus::ThreadModel
                 RE::BSEventNotifyControl ProcessEvent(const RE::TESEquipEvent* a_event, RE::BSTEventSource<RE::TESEquipEvent>*) override
                 {
                     using enum RE::BSEventNotifyControl;
+                    if (pendingEquipmentItems.load(std::memory_order_acquire) == 0)
+                        return kContinue;
                     auto* actor = a_event && a_event->actor ? a_event->actor->As<RE::Actor>() : nullptr;
                     if (!actor) {
                         return kContinue;
@@ -170,6 +178,7 @@ namespace Papyrus::ThreadModel
                         item->second &= static_cast<uint8_t>(~mask);
                         if (item->second == 0) {
                             refresh.pending.erase(item);
+                            pendingEquipmentItems.fetch_sub(1, std::memory_order_release);
                         }
                         if (refresh.callbackTicket != 0) {
                             return kContinue;
@@ -210,7 +219,7 @@ namespace Papyrus::ThreadModel
             const std::vector<uint32_t>& a_defaults,   // use if a_stripData == default
             const std::vector<uint32_t>& a_overwrite,  // use if exists
             std::vector<RE::TESForm*> a_mergewith,      // [HighHeelSpell, WeaponRight, WeaponLeft, Armor...]
-            std::optional<int> a_sceneRevision, RE::Actor* a_expectedActor = nullptr)
+            std::optional<int> a_sceneRevision, RE::Actor* a_expectedActor = nullptr, bool a_initialStrip = false)
         {
             using Strip = Registry::Animation::StripParts;
             using SlotMask = RE::BIPED_MODEL::BipedObjectSlot;
@@ -239,7 +248,7 @@ namespace Papyrus::ThreadModel
             }
             REX::EnumSet<Strip> stripnum(static_cast<Strip>(a_stripdata));
             if (stripnum == Strip::None) {
-                logger::info("Using stripping policy: None");
+                logger::debug("Using stripping policy: None");
                 return a_mergewith;
             }
             uint32_t slots;
@@ -270,10 +279,18 @@ namespace Papyrus::ThreadModel
             }
             const auto stripconfig = UserData::StripData::GetSingleton();
             const auto manager = RE::ActorEquipManager::GetSingleton();
-            for (const auto& [form, data] : actor->GetInventory()) {
-                if (!data.second->IsWorn()) {
-                    continue;
+            // Only changed inventory entries carry worn extra data. Finish the
+            // snapshot before unequipping, retaining GetInventory's pointer order.
+            std::vector<RE::TESBoundObject*> worn;
+            if (const auto changes = actor->GetInventoryChanges(); changes && changes->entryList) {
+                for (const auto* entry : *changes->entryList) {
+                    if (entry && entry->object && entry->IsWorn())
+                        worn.push_back(entry->object);
                 }
+            }
+            std::ranges::sort(worn, std::less<RE::TESBoundObject*>{});
+            worn.erase(std::unique(worn.begin(), worn.end()), worn.end());
+            for (auto* form : worn) {
                 switch (stripconfig->CheckStrip(form)) {
                 case UserData::Strip::NoStrip:
                     continue;
@@ -304,22 +321,25 @@ namespace Papyrus::ThreadModel
                 }
                 manager->UnequipObject(actor, form);
             }
-            std::vector<RE::FormID> ids{};
-            ids.reserve(a_mergewith.size());
-            for (auto&& it : a_mergewith)
-                ids.push_back(it ? it->formID : 0);
-            logger::info("Stripping, Policy: [{:X}, {}], Stripped Equipment: [{}]", weapon, slots, [&] {
-                if (ids.empty()) {
-                    return std::string("");
+            if (spdlog::should_log(spdlog::level::debug)) {
+                std::string ids;
+                for (const auto* item : a_mergewith) {
+                    if (!ids.empty())
+                        ids += ", ";
+                    ids += std::format("{:X}", item ? item->formID : 0);
                 }
-                return std::accumulate(std::next(ids.begin()), ids.end(), std::format("{:X}", ids[0]), [](std::string a, auto b) {
-                    return std::move(a) + ", " + std::format("{:X}", b);
-                });
-            }());
-            if (!a_sceneRevision) {
+                logger::debug("Stripping, Policy: [{:X}, {}], Stripped Equipment: [{}]", weapon, slots, ids);
+            }
+            if (!a_sceneRevision && (!a_initialStrip || a_mergewith.size() > 3 || a_mergewith[Right] || a_mergewith[Left])) {
                 actor->Update3DModel();
             }
             return a_mergewith;
+        }
+
+        std::vector<RE::TESForm*> StripForSetup(ALIASARGS, int32_t a_stripdata,
+            std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite)
+        {
+            return ApplyStripPolicy(a_vm, a_stackID, a_alias, a_stripdata, a_defaults, a_overwrite, {}, std::nullopt, nullptr, true);
         }
 
         std::vector<RE::TESForm*> StripByDataEx(ALIASARGS, int32_t a_stripdata,
@@ -347,6 +367,7 @@ namespace Papyrus::ThreadModel
                 auto& refresh = sceneEquipmentRefreshes[a_actor->formID];
                 if (refresh.alias != a_alias || refresh.actor != actor || refresh.setupTicket != instance->GetSetupTicket() ||
                     refresh.playbackRevision != a_revision) {
+                    pendingEquipmentItems.fetch_sub(refresh.pending.size(), std::memory_order_release);
                     refresh = SceneEquipmentRefresh{ a_alias, actor, instance->GetSetupTicket(), a_revision };
                 }
             }
@@ -363,6 +384,7 @@ namespace Papyrus::ThreadModel
         {
             std::lock_guard lock(sceneEquipmentMutex);
             sceneEquipmentRefreshes.clear();
+            pendingEquipmentItems.store(0, std::memory_order_release);
         }
 
         bool ConsumeSceneEquipmentRefresh(RE::TESQuest* a_quest, RE::Actor* a_actor, int a_revision, int a_ticket)
@@ -402,7 +424,10 @@ namespace Papyrus::ThreadModel
             const auto stateLock = Thread::Instance::LockState();
             std::lock_guard lock(sceneEquipmentMutex);
             std::erase_if(sceneEquipmentRefreshes, [=](const auto& a_entry) {
-                return a_entry.second.alias->owningQuest == a_quest && a_entry.second.playbackRevision == a_revision;
+                if (a_entry.second.alias->owningQuest != a_quest || a_entry.second.playbackRevision != a_revision)
+                    return false;
+                pendingEquipmentItems.fetch_sub(a_entry.second.pending.size(), std::memory_order_release);
+                return true;
             });
         }
 
@@ -468,6 +493,73 @@ namespace Papyrus::ThreadModel
         }
         a_vm->TraceStack("No active stage", a_stackID);
         return RE::BSFixedString{};
+    }
+
+    bool UseNativeSceneSearch(QUESTARGS)
+    {
+        const auto script = Script::GetScriptObject(a_qst, "sslThreadModel");
+        const auto* type = script ? script->GetTypeInfo() : nullptr;
+        return type && (type->name == "sslThreadModel" || type->name == "sslThreadController");
+    }
+
+    RE::BSFixedString PickOtherScene(QUESTARGS)
+    {
+        GET_INSTANCE("");
+        const auto* selected = instance->PickOtherScene();
+        return selected ? selected->GetId() : RE::BSFixedString{};
+    }
+
+    namespace
+    {
+        uint16_t SimilarityMask(const Registry::TagData& a_tags)
+        {
+            // Keep the same tag order as sslThreadModel.CheckSpecificStageTags.
+            static const std::array<RE::BSFixedString, 13> keys{
+                "Oral", "Vaginal", "Anal", "Furniture", "Toys", "Magic", "Lying",
+                "Standing", "Forced", "Unconscious", "PosTagged", "PosFast", "PosSlow"
+            };
+            uint16_t mask = 0;
+            for (size_t i = 0; i < keys.size(); ++i) {
+                if (a_tags.HasTag(keys[i]))
+                    mask |= static_cast<uint16_t>(1u << i);
+            }
+            return mask;
+        }
+    }
+
+    std::vector<RE::BSFixedString> FindSimilarSceneStageImpl(QUESTARGS)
+    {
+        std::vector<RE::BSFixedString> result(2);
+        GET_INSTANCE(result);
+        const auto* current = instance->GetActiveScene();
+        const auto* stage = instance->GetActiveStage();
+        if (!current || !stage)
+            return result;
+
+        const auto* library = Registry::Library::GetSingleton();
+        uint16_t wanted = 0;
+        library->ReadScene(current, [&](const auto*) { wanted = SimilarityMask(stage->GetTags()); });
+        for (const auto* candidate : instance->GetThreadScenes()) {
+            if (candidate->GetId() == current->GetId())
+                continue;
+            // Resolve the winning ID exactly as the public registry and ResetScene do.
+            const auto* scene = library->GetSceneById(candidate->GetId());
+            if (!scene || scene->GetNumStages() <= 2 || !instance->CanSelectScene(scene))
+                continue;
+            library->ReadScene(scene, [&](const auto*) {
+                size_t index = 0;
+                scene->ForEachStage([&](const auto* next) {
+                    if (index++ < 2 || SimilarityMask(next->GetTags()) != wanted)
+                        return false;
+                    result[0] = scene->GetId();
+                    result[1] = next->GetId();
+                    return true;
+                });
+            });
+            if (!result[0].empty())
+                break;
+        }
+        return result;
     }
 
     std::vector<RE::BSFixedString> GetPlayingScenes(QUESTARGS)

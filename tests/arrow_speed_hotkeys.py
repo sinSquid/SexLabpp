@@ -26,7 +26,9 @@ def function(source, signature):
 
 
 render = function(overlay, 'void AnimSpeedOverlay::Render(')
-assert '_speed' not in overlay
+assert not re.search(r'\b_speed\b', overlay)
+assert 'const auto speed = instance->GetAnimationPlaybackSpeed();' in render
+assert 'speed != _displayedSpeed' in render and 'size != _speedFontSize' in render
 assert render.index('instance->GetAnimationPlaybackSpeed()') > render.index('InvisibleButton("##slpp_inc"')
 assert 'SetSpeedControl(a_quest, true)' in function(hud, 'void SceneHUD::Init(')
 assert 'SetSpeedControl(a_linkedQst, false)' in function(

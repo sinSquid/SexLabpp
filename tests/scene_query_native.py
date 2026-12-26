@@ -663,8 +663,10 @@ int main(){editor_focus::test_flush();editor_focus::test();guards::test();ui_bat
 
 panel = read('src/Thread/Interface/Elements/SceneSelectPanel.cpp')
 rebuild = function(panel, 'void SceneSelectPanel::RebuildEntries(')
-for action in [rebuild,function(panel,'void SceneSelectPanel::Close(')]:
-    assert action.index('FinishAnnotationEdit();') < action.index('_entries.clear();')
+close = function(panel, 'void SceneSelectPanel::Close(')
+assert close.index('FinishAnnotationEdit();') < close.index('_filteredIndices.clear();')
+assert '_entries.clear();' not in close
+assert rebuild.index('FinishAnnotationEdit();') < rebuild.index('_entries.clear();')
 assert rebuild.index('_hoveredIndex = -1') < rebuild.index('GetThreadInstance()')
 editor = between(panel, 'ImGuiMCP::PushID(static_cast<const void*>(e.scene))', 'ImGuiMCP::PopID()')
 assert 'InputTextMultiline' in editor

@@ -275,7 +275,7 @@ namespace Thread::Interface
                 if (Script::GetTrivialProperty<bool>(model, "ElementUI_EnjBars") &&
                     Script::GetTrivialProperty<bool>(model, "VarUI_SeparateOrgasm") &&
                     Script::GetTrivialProperty<bool>(model, "VarUI_HasPlayer"))
-                    _elements->enjoymentBarsOverlay.Render(*this);
+                    _elements->enjoymentBarsOverlay.Render(*this, Script::GetTrivialProperty<bool>(model, "VarUI_EnjInterText"));
 
                 if (Script::GetTrivialProperty<bool>(model, "ElementUI_DebugNodeDraw"))
                     _elements->debugNodeDraw.Render(*this);

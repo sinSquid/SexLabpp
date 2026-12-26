@@ -421,17 +421,24 @@ Message Property RepositionInfoMsg Auto
 {[Ok, Cancel, Don't show again]}
 
 Function PickRandomScene(String asNewScene)
-	String[] sceneSet = GetPlayingScenes()
-	If(sceneSet.Length < 2)
-		Log("PickRandomScene: No other scenes to pick from")
-		return
-	EndIf
-	If (asNewScene == "")
-		sceneSet = PapyrusUtil.RemoveString(sceneSet, GetActiveScene())
-		If (!sceneSet.Length)
+	If (asNewScene == "" && UseNativeSceneSearch())
+		asNewScene = PickOtherScene()
+		If (!asNewScene)
 			return
 		EndIf
-		asNewScene = sceneSet[Utility.RandomInt(0, sceneSet.Length - 1)]
+	Else
+		; Derived controllers can provide their own candidate pool.
+		String[] sceneSet = GetPlayingScenes()
+		If (sceneSet.Length < 2)
+			return
+		EndIf
+		If (asNewScene == "")
+			sceneSet = PapyrusUtil.RemoveString(sceneSet, GetActiveScene())
+			If (!sceneSet.Length)
+				return
+			EndIf
+			asNewScene = sceneSet[Utility.RandomInt(0, sceneSet.Length - 1)]
+		EndIf
 	EndIf
 	Log("Changing running scene from " + GetActiveScene() + " to " + asNewScene)
 	SendThreadEvent("AnimationChange")

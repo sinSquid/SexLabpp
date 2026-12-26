@@ -46,8 +46,13 @@ struct Library {
     }
 };
 struct Offset {Coordinate value;const auto& GetOffset()const{assert(Library::locked);return value;}};
-struct Scene {Offset furnitureOffset;};
-struct Stage {struct Pos {Offset offset;}; std::vector<Pos> positions;};
+struct Scene {Offset furnitureOffset; const auto& GetFurnitureOffset() const {return furnitureOffset;} };
+struct Stage {
+    struct Pos {Offset offset; const auto& GetOffset() const {return offset;} };
+    std::vector<Pos> positions;
+    const auto& GetPositions() const {return positions;}
+};
+namespace Animation {using Scene = ::Registry::Scene; using Stage = ::Registry::Stage;}
 }
 struct Instance {
     std::vector<RE::Actor*> actors;Registry::Scene scene;Registry::Stage stage;

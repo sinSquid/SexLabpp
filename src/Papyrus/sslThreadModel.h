@@ -18,6 +18,7 @@ namespace Papyrus::ThreadModel
 
         void SetActorCollisions(ALIASARGS, bool a_enable);
 
+        std::vector<RE::TESForm*> StripForSetup(ALIASARGS, int32_t a_stripdata, std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite);
         std::vector<RE::TESForm*> StripByData(ALIASARGS, int32_t a_stripdata, std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite);
         std::vector<RE::TESForm*> StripByDataEx(ALIASARGS, int32_t a_stripdata, std::vector<uint32_t> a_defaults, std::vector<uint32_t> a_overwrite, std::vector<RE::TESForm*> a_mergewith);
         std::vector<RE::TESForm*> StripByDataForSceneChange(ALIASARGS, int32_t a_stripdata, std::vector<uint32_t> a_defaults,
@@ -38,6 +39,7 @@ namespace Papyrus::ThreadModel
 
             REGISTERFUNC(SetActorCollisions, "sslActorAlias", false);
 
+            REGISTERFUNC(StripForSetup, "sslActorAlias", false);
             REGISTERFUNC(StripByData, "sslActorAlias", false);
             REGISTERFUNC(StripByDataEx, "sslActorAlias", false);
             REGISTERFUNC(StripByDataForSceneChange, "sslActorAlias", false);
@@ -56,6 +58,9 @@ namespace Papyrus::ThreadModel
     RE::BSFixedString GetActiveScene(QUESTARGS);
     RE::BSFixedString GetActiveStage(QUESTARGS);
     std::vector<RE::BSFixedString> GetPlayingScenes(QUESTARGS);
+    bool UseNativeSceneSearch(QUESTARGS);
+    RE::BSFixedString PickOtherScene(QUESTARGS);
+    std::vector<RE::BSFixedString> FindSimilarSceneStageImpl(QUESTARGS);
     std::vector<RE::Actor*> GetPositions(QUESTARGS);
     std::vector<RE::BSFixedString> AddContextExImpl(RE::TESQuest*, std::vector<RE::BSFixedString> a_oldcontext, std::string a_newcontext);
 
@@ -135,6 +140,9 @@ namespace Papyrus::ThreadModel
         REGISTERFUNC(GetActiveScene, "sslThreadModel", true);
         REGISTERFUNC(GetActiveStage, "sslThreadModel", true);
         REGISTERFUNC(GetPlayingScenes, "sslThreadModel", true);
+        REGISTERFUNC(UseNativeSceneSearch, "sslThreadModel", true);
+        REGISTERFUNC(PickOtherScene, "sslThreadModel", true);
+        REGISTERFUNC(FindSimilarSceneStageImpl, "sslThreadModel", true);
         REGISTERFUNC(GetPositions, "sslThreadModel", true);
         REGISTERFUNC(AddContextExImpl, "sslThreadModel", true);
 

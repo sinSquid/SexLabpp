@@ -42,6 +42,7 @@ namespace Thread::Interaction::NiSurface
 
       private:
         static inline std::atomic_bool _hasScenes{ false };
+        static inline bool _drawingNodes{ false };
         static inline std::mutex _mutex{};
         static inline std::vector<std::pair<RE::FormID, std::shared_ptr<Scene>>> scenes;
     };

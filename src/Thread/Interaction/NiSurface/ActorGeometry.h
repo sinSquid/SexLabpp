@@ -49,6 +49,7 @@ namespace Thread::Interaction::NiSurface::Geometry
       private:
         // Non-owning alias; ActorState::actor is declared before geometry and therefore outlives it.
         RE::Actor* ownerActor{ nullptr };
+        RE::NiPointer<RE::NiNode> faceRoot;
         std::optional<TrackedOpening> trackedVagina;
         std::optional<TrackedOpening> trackedAnus;
     };

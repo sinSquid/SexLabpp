@@ -92,9 +92,17 @@ namespace Thread::Interface
                 OnSpeedChange(a_hud.GetLinkedThread(), +0.25f);
         }
 
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), "%.2fx", instance->GetAnimationPlaybackSpeed());
-        const ImGuiMCP::ImVec2 valSz = ImGuiMCP::CalcTextSize(buf);
+        const auto speed = instance->GetAnimationPlaybackSpeed();
+        const auto* font = ImGuiMCP::GetFont();
+        const auto size = ImGuiMCP::GetFontSize();
+        if (!_speedText[0] || speed != _displayedSpeed || font != _speedFont || size != _speedFontSize) {
+            _displayedSpeed = speed;
+            _speedFont = font;
+            _speedFontSize = size;
+            std::snprintf(_speedText, sizeof(_speedText), "%.2fx", speed);
+            _speedSize = ImGuiMCP::CalcTextSize(_speedText);
+        }
+        const auto& valSz = _speedSize;
 
         SKSEMenuFramework::PushFont(UI::Theme::Icon::solidFont);
         DrawTextShadowed(dl,
@@ -108,7 +116,7 @@ namespace Thread::Interface
         DrawTextShadowed(dl,
             ImGuiMCP::ImVec2{ rowScreenPos.x + (contentW - valSz.x) * 0.5f,
                 rowScreenPos.y + (rowH - valSz.y) * 0.5f },
-            UI::Theme::Color.textPrimary, buf);
+            UI::Theme::Color.textPrimary, _speedText);
         ImGuiMCP::SetCursorScreenPos(rowScreenPos);
         ImGuiMCP::Dummy(ImGuiMCP::ImVec2{ contentW, rowH });
 

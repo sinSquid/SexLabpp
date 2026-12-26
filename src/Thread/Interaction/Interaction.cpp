@@ -19,11 +19,10 @@ namespace Thread::Interaction
 
     // ============ NiSurface Interaction ============ //
 
-    static std::vector<int32_t> GetCollisionActionsNiSurface(Interaction::NiSurface::Scene* ni, RE::Actor* a_actor, RE::Actor* a_partner)
+    static void CollectCollisionFlags(Interaction::NiSurface::Scene* ni, RE::Actor* a_actor, RE::Actor* a_partner, std::vector<bool>& flags)
     {
         const uint32_t idxA = a_actor ? a_actor->formID : 0;
         const uint32_t idxB = a_partner ? a_partner->formID : 0;
-        std::vector<int32_t> result;
         ni->VisitPositions([&](auto& pos) {
             // Case 1: CType's definintional role performed by a_actor (covers all swapped == false entries)
             if (pos.actor->formID == idxA) {
@@ -34,7 +33,8 @@ namespace Thread::Interaction
                     if (a_partner && (!type.partner || type.partner->formID != idxB))
                         continue;
                     for (int32_t it : InterTypesWithActorAsIdxA()[ct])
-                        result.push_back(it);
+                        if (it >= 0 && it < kInterTypeCount)
+                            flags[it] = true;
                 }
             }
             // Case 2: CType's definitional role performed by other position (covers all swapped == true entries)
@@ -47,12 +47,12 @@ namespace Thread::Interaction
                     if (ct <= 0 || ct >= kCTypeCount)
                         continue;
                     for (int32_t it : InterTypesWithPartnerAsIdxA()[ct])
-                        result.push_back(it);
+                        if (it >= 0 && it < kInterTypeCount)
+                            flags[it] = true;
                 }
             }
             return false;
         });
-        return result;
     }
 
     static bool HasCollisionActionNiSurface(Interaction::NiSurface::Scene* ni, RE::Actor* a_actor, RE::Actor* a_partner, int32_t interType)
@@ -310,16 +310,9 @@ namespace Thread::Interaction
 
     std::vector<bool> GetInteractionFlagsImpl(Thread::Instance* instance, RE::Actor* a_actor, RE::Actor* a_partner)
     {
-        auto toFlags = [](const std::vector<int32_t>& its) {
-            std::vector<bool> f(kInterTypeCount, false);
-            for (int32_t it : its)
-                if (it >= 0 && it < kInterTypeCount)
-                    f[it] = true;
-            return f;
-        };
         std::vector<bool> interFlags(kInterTypeCount, false);
         if (auto ni = instance->GetInstanceNiSurface()) {
-            interFlags = toFlags(GetCollisionActionsNiSurface(ni.get(), a_actor, a_partner));
+            CollectCollisionFlags(ni.get(), a_actor, a_partner, interFlags);
             if (a_actor && CanUseTagsFallback(instance)) {
                 if (a_partner) {
                     AddUndetectableTaggedInteractions(instance, ni.get(), a_actor, a_partner, interFlags);
@@ -521,7 +514,7 @@ namespace Thread::Interaction
             return -1;
 
         // Upper bounds (world units, might need adjustments) for XS, S, M, L; longer is XL
-        logger::info("{}: actor {:X} shaft length={:.2f} radius={:.2f}", __func__, a_actor->formID, size->length, size->radius);
+        logger::debug("{}: actor {:X} shaft length={:.2f} radius={:.2f}", __func__, a_actor->formID, size->length, size->radius);
         static constexpr std::array<float, 4> kTierUpper{ 9.0f, 11.0f, 13.0f, 16.0f };
         for (int32_t tier = 0; tier < 4; ++tier)
             if (size->length <= kTierUpper[tier])

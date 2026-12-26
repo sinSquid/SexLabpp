@@ -107,10 +107,10 @@ class NativeReviewRepairs(unittest.TestCase):
                 read = body('src/Papyrus/SexLabRegistry.cpp', signature)
                 self.assertIn('ReadScene(a_id,', read)
         common = body('src/Papyrus/SexLabRegistry.cpp', 'std::vector<RE::BSFixedString> GetCommonTags(')
-        self.assertIn('ReadScene(sceneid,', common)
-        self.assertIn('ret.IntersectTags(scene->tags)', common)
+        self.assertIn('ReadSceneIds(a_ids,', common)
+        self.assertIn('ret.IntersectTags(scene->GetTags())', common)
         intersect = body('src/Registry/Define/Tags.cpp', 'void TagData::IntersectTags(')
-        self.assertIn('_basetags &= a_tags._basetags;', intersect)
+        self.assertIn('_basetags &= otherBase;', intersect)
 
     def test_scene_lookup_hashes_only_supported_fragment_counts(self):
         lookup = body('src/Registry/Library.cpp', 'Library::LookupScenes(')
